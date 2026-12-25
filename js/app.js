@@ -126,10 +126,13 @@ $('#btnDirRe').onclick = reGrant;
 /* ---------- Karte ---------- */
 const map = L.map('map', {zoomControl:false, worldCopyJump:true, minZoom:2, maxZoom:18}).setView([46.3,8.2], 6);
 L.control.zoom({position:'bottomright'}).addTo(map);
-fetch('vendor/basemap/ne50m.json').then(r=>r.json()).then(g => {   // Grundkarte für unterwegs ohne Netz
-  L.geoJSON(g.land, {style:{color:'#b9b1a0',weight:.6,fillColor:'#efeadf',fillOpacity:1}, interactive:false}).addTo(map).bringToBack();
-  L.geoJSON(g.borders, {style:{color:'#9d9584',weight:.8,dashArray:'3 3',fill:false}, interactive:false}).addTo(map);
-  osm.bringToFront();
+// Grundkarte für unterwegs ohne Netz: eigene Ebene UNTER den OpenStreetMap-Kacheln,
+// damit sie nur dort sichtbar ist, wo (noch) keine Kachel geladen ist.
+map.createPane('base'); map.getPane('base').style.zIndex = 150; map.getPane('base').style.pointerEvents = 'none';
+const baseRenderer = L.svg({pane:'base'});
+fetch('vendor/basemap/ne50m.json').then(r=>r.json()).then(g => {
+  L.geoJSON(g.land, {pane:'base', renderer:baseRenderer, style:{color:'#b9b1a0',weight:.6,fillColor:'#efeadf',fillOpacity:1}, interactive:false}).addTo(map);
+  L.geoJSON(g.borders, {pane:'base', renderer:baseRenderer, style:{color:'#9d9584',weight:.8,dashArray:'3 3',fill:false}, interactive:false}).addTo(map);
 }).catch(()=>{});
 const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18,
   attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);

@@ -3,7 +3,7 @@
  * - Angesehene OpenStreetMap-Kacheln werden zwischengespeichert (höchstens MAX_TILES),
  *   damit die Karte in Gebieten ohne Netz weiter angezeigt wird.
  * PDFs und die Führerliste laufen NIE über diesen Service Worker oder einen Server. */
-const VERSION = 'topos-v2';
+const VERSION = 'topos-v3';
 const SHELL = ['./','index.html','css/app.css','js/app.js','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png',
   'vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/markercluster/leaflet.markercluster.js','vendor/markercluster/MarkerCluster.css',
   'vendor/pdfjs/pdf.min.js','vendor/pdfjs/pdf.worker.min.js','vendor/basemap/ne50m.json'];
