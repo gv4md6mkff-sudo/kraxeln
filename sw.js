@@ -3,11 +3,11 @@
  * - Angesehene OpenStreetMap-Kacheln werden zwischengespeichert (höchstens MAX_TILES),
  *   damit die Karte in Gebieten ohne Netz weiter angezeigt wird.
  * PDFs und die Führerliste laufen NIE über diesen Service Worker oder einen Server. */
-const VERSION = 'topos-v1';
+const VERSION = 'topos-v2';
 const SHELL = ['./','index.html','css/app.css','js/app.js','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png',
   'vendor/leaflet/leaflet.js','vendor/leaflet/leaflet.css','vendor/markercluster/leaflet.markercluster.js','vendor/markercluster/MarkerCluster.css',
   'vendor/pdfjs/pdf.min.js','vendor/pdfjs/pdf.worker.min.js','vendor/basemap/ne50m.json'];
-const TILES = 'topos-tiles', MAX_TILES = 4000;
+const TILES = 'topos-tiles-v2', MAX_TILES = 4000;  // neuer Name: verwirft früher gespeicherte, gesperrte Kacheln
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k!==VERSION && k!==TILES).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 async function trim(){ const c = await caches.open(TILES), ks = await c.keys(); for(let i=0;i<ks.length-MAX_TILES;i++) await c.delete(ks[i]); }

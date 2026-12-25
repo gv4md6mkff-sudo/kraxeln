@@ -15,7 +15,8 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 | Offline gespeicherte Topos | Browser-Speicher deines Geräts | nein |
 
 - Die Seite schickt nichts an einen Server. Die App liest die PDFs direkt aus dem Ordner, den du freigibst, oder aus dem Speicher deines Geräts.
-- Die einzige Verbindung nach außen sind die Kartenkacheln von OpenStreetMap. Die App lässt dabei die Seitenadresse weg (`no-referrer`).
+- Die einzige Verbindung nach außen sind die Kartenkacheln von OpenStreetMap. Deren Nutzungsregeln verlangen, dass der Browser mitschickt, von welcher Website die Anfrage kommt. Gesendet wird nur die Domain (z. B. `https://deinname.github.io`), weder der Pfad noch Daten.
+- Die Karte funktioniert deshalb nur, wenn die App über `https://` aufgerufen wird (GitHub Pages). Öffnest du `index.html` direkt als Datei, sperrt OpenStreetMap die Kacheln. Dann erscheint nur die eingebaute Grundkarte.
 - Eine Content-Security-Policy in `index.html` blockiert alle anderen Verbindungen.
 - `.gitignore` verhindert, dass PDFs, ZIPs oder `topos-index*.json` aus Versehen hochgeladen werden.
 
