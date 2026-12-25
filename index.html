@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Topos – mein Kletterführer</title>
+<meta name="description" content="Persönlicher Kletterführer: Karte mit Gebieten, Topos aus dem eigenen Ordner.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://*.tile.openstreetmap.org; connect-src 'self' https://*.tile.openstreetmap.org; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="theme-color" content="#1c1b19">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Topos">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="vendor/markercluster/MarkerCluster.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top">
+  <input id="q" type="search" placeholder="Führer, Gebiet, Klettergarten …" autocomplete="off" aria-label="Suche">
+  <button class="ibtn" id="btnLoc" title="Mein Standort" aria-label="Mein Standort">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><circle cx="12" cy="12" r="7"/></svg></button>
+  <button class="ibtn" id="btnLib" title="Meine Topos" aria-label="Meine Topos">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+</div>
+<div id="chips"></div>
+<div id="banner" hidden></div>
+
+<div id="sheet">
+  <div id="grab" role="button" tabindex="0" aria-label="Liste ein- oder ausklappen"><div class="bar"></div><h2><span id="cnt">Führer</span><small id="cntLoc"></small></h2></div>
+  <div id="list"></div>
+</div>
+
+<div id="detail" role="dialog" aria-label="Führer"><button class="ibtn x" id="dClose" aria-label="Schließen">✕</button><div id="dBody"></div></div>
+
+<div class="ovl" id="panel"><div class="box">
+  <h3>Meine Topos</h3>
+  <p>Die Topos bleiben bei dir. Diese Seite lädt nichts hoch und speichert nichts auf einem Server.</p>
+
+  <h4>1 · Topos-Ordner verbinden <span class="hint">(PC mit Chrome oder Edge)</span></h4>
+  <p>Wähle deinen iCloud-Ordner „Topos“. Die App öffnet jeweils nur das Topo, das du ansiehst. Mit „Speicher optimieren“ in iCloud wird nichts vorab heruntergeladen.</p>
+  <div class="row">
+    <button class="btn pri" id="btnDir">Ordner wählen …</button>
+    <button class="btn" id="btnDirRe" hidden>Ordner wieder freigeben</button>
+  </div>
+  <div class="stat" id="dirStat"></div>
+
+  <h4>2 · Ohne Ordner <span class="hint">(iPhone, Android, andere Browser)</span></h4>
+  <p>Einmal die Datei <code>topos-index.json</code> aus deinem Topos-Ordner laden. Danach einzelne Topos über die Dateien-App holen. Sie werden dann offline gespeichert.</p>
+  <div class="row">
+    <label class="btn pri" for="idxIn">Index laden …</label>
+    <input id="idxIn" type="file" accept=".json,application/json" hidden>
+    <label class="btn" for="fileIn">Topos (PDF) …</label>
+    <input id="fileIn" type="file" accept="application/pdf,.pdf" multiple hidden>
+    <label class="btn" for="zipIn">ZIP …</label>
+    <input id="zipIn" type="file" accept=".zip,application/zip,application/x-zip-compressed" multiple hidden>
+  </div>
+
+  <h4>Offline auf diesem Gerät</h4>
+  <div class="stat" id="stat">…</div>
+  <div id="importLog"></div>
+  <details><summary>Offline gespeicherte Topos</summary><ul id="offList"></ul></details>
+  <div class="row" style="margin-top:14px;justify-content:space-between">
+    <button class="btn" id="btnPersist">Speicher dauerhaft machen</button>
+    <button class="btn" id="btnWipe">Offline-Topos löschen</button>
+    <button class="btn" id="btnForget">Alles vergessen</button>
+    <button class="btn pri" id="pClose">Fertig</button>
+  </div>
+</div></div>
+
+<div class="ovl" id="dlg"><div class="box"><p id="dlgMsg"></p><div class="row" id="dlgBtns" style="justify-content:flex-end"></div></div></div>
+
+<div id="viewer" role="dialog" aria-label="PDF-Ansicht">
+  <div id="vbar">
+    <button class="ibtn" id="vClose" aria-label="Schließen">✕</button>
+    <div id="vtitle"></div>
+    <button class="ibtn" id="vPrev" aria-label="Vorige Seite">‹</button>
+    <input id="vpg" inputmode="numeric" aria-label="Seite"><span id="vtot"></span>
+    <button class="ibtn" id="vNext" aria-label="Nächste Seite">›</button>
+    <button class="ibtn" id="vOut" aria-label="Verkleinern">−</button>
+    <button class="ibtn" id="vIn" aria-label="Vergrößern">+</button>
+  </div>
+  <div id="vscroll"><div id="vmsg"></div><canvas id="vcan"></canvas></div>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/markercluster/leaflet.markercluster.js"></script>
+<script src="vendor/pdfjs/pdf.min.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

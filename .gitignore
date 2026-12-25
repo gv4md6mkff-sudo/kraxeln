@@ -1,0 +1,9 @@
+# Schutz: private Daten gehören NIE in dieses öffentliche Repo
+*.pdf
+*.PDF
+*.zip
+topos-index*.json
+!example/topos-index.example.json
+Topos/
+.DS_Store
+Thumbs.db
