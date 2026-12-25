@@ -1,0 +1,386 @@
+/* Topos – persönlicher Kletterführer
+ *
+ * Datenschutz: Diese Datei enthält keine Daten. Die Führerliste (topos-index.json)
+ * und die PDFs kommen aus deinem eigenen Ordner oder werden auf deinem Gerät
+ * gespeichert (IndexedDB). Die Seite sendet nichts an einen Server; einzige
+ * Verbindung nach außen sind die Kartenkacheln von OpenStreetMap.
+ */
+'use strict';
+{
+const TYP = {S:'Sport', B:'Bouldern', A:'Alpin / MSL', M:'Gemischt'};
+const COL = {S:'#c8501e', B:'#1f6fb2', A:'#2f7d43', M:'#7a4fc9'};
+const LAND = {DE:'Deutschland',LU:'Luxemburg',CH:'Schweiz',AT:'Österreich',ALP:'Alpen überregional',IT:'Italien',FR:'Frankreich',
+  ES:'Spanien',PT:'Portugal',GR:'Griechenland',HR:'Kroatien',ME:'Montenegro',SI:'Slowenien',RO:'Rumänien',TR:'Türkei',TN:'Tunesien',
+  MA:'Marokko',IN:'Indien',CN:'China',LA:'Laos',TH:'Thailand',NZ:'Neuseeland',US:'USA',GB:'Großbritannien',CZ:'Tschechien',NO:'Norwegen',SE:'Schweden'};
+const SRC = {pdf:'Ort aus dem PDF bestätigt', titel:'Ort aus Titel/Gebiet abgeleitet', unsicher:'Ort grob geschätzt – bitte prüfen'};
+const INDEX_NAME = 'topos-index.json';
+
+const $ = s => document.querySelector(s);
+const norm = s => String(s ?? '').normalize('NFC').trim().toLowerCase();
+const base = p => String(p).split(/[\\/]/).pop();
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const landName = c => LAND[c] || c || 'Sonstige';
+
+/* ---------- kleine Helfer ---------- */
+const LS = {get(k,d){try{return JSON.parse(localStorage.getItem('topos.'+k)) ?? d}catch(e){return d}},
+            set(k,v){try{localStorage.setItem('topos.'+k, JSON.stringify(v))}catch(e){}}};
+function toast(t){ const el=$('#toast'); el.textContent=t; el.classList.add('show'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),2800); }
+function ask(msg, btns){ return new Promise(res => {
+  $('#dlgMsg').textContent = msg;
+  $('#dlgBtns').innerHTML = btns.map((b,i)=>`<button class="btn ${i===btns.length-1?'pri':''}" data-i="${i}">${esc(b)}</button>`).join('');
+  $('#dlg').classList.add('open');
+  $('#dlgBtns').onclick = e => { const b=e.target.closest('[data-i]'); if(!b) return; $('#dlg').classList.remove('open'); res(+b.dataset.i); };
+});}
+
+/* ---------- IndexedDB: 'pdf' = offline gespeicherte Topos, 'kv' = Index + Ordner-Freigabe ---------- */
+let db = null;
+function openDb(){ return new Promise(res => { try {
+  const r = indexedDB.open('topos', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('pdf'); r.result.createObjectStore('kv'); };
+  r.onsuccess = () => { db = r.result; res(db); }; r.onerror = () => res(null);
+} catch(e){ res(null); } }); }
+function req(store, mode, fn){ return new Promise((res, rej) => { if(!db) return res(undefined);
+  try { const t=db.transaction(store, mode), q=fn(t.objectStore(store)); t.oncomplete=()=>res(q&&q.result); t.onerror=()=>rej(t.error); t.onabort=()=>rej(t.error); }
+  catch(e){ rej(e); } }); }
+const dbGet = (s,k) => req(s,'readonly',o=>o.get(k)).catch(()=>undefined);
+const dbPut = (s,k,v) => req(s,'readwrite',o=>o.put(v,k));
+const dbDel = (s,k) => req(s,'readwrite',o=>o.delete(k));
+const dbKeys = s => req(s,'readonly',o=>o.getAllKeys()).catch(()=>[]);
+const dbClear = s => req(s,'readwrite',o=>o.clear());
+
+/* ---------- Daten ---------- */
+let DATA = [], ALLFILES = new Map(), BYNAME = new Map();
+let offline = new Set();            // Schlüssel offline gespeicherter Dateien
+let dir = null, dirOk = false;      // verbundener Ordner (File System Access API)
+const fkey = f => norm(f.path || f.name);
+
+function setIndex(json){
+  const list = Array.isArray(json) ? json : (json && json.guides);
+  if(!Array.isArray(list)) throw new Error('Das ist keine gültige topos-index.json');
+  DATA = list.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
+    src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
+    f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||''})),
+    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub}))
+  })).filter(g => g.p.length || g.k.length);
+  ALLFILES = new Map(); BYNAME = new Map();
+  DATA.forEach(g => g.f.forEach(f => { ALLFILES.set(fkey(f), {g,f}); const n=norm(f.name); BYNAME.set(n, [...(BYNAME.get(n)||[]), f]); }));
+}
+function matchFile(name, size){
+  const c = BYNAME.get(norm(base(name))) || [];
+  return c.length===1 ? c[0] : (c.find(f=>f.size && f.size===size) || null);
+}
+const isOffline = f => offline.has(fkey(f));
+const hasFile = g => g.f.some(f => isOffline(f) || dirOk);
+
+/* ---------- Ordner (Chrome/Edge am PC) ---------- */
+const canDir = 'showDirectoryPicker' in window;
+async function connectDir(h){
+  dir = h; dirOk = (await h.queryPermission({mode:'read'})) === 'granted';
+  await dbPut('kv','dir',h).catch(()=>{});
+  if(dirOk) await loadIndexFromDir();
+  updDirStat(); render(false);
+}
+async function loadIndexFromDir(){
+  try { const fh = await dir.getFileHandle(INDEX_NAME); const json = JSON.parse(await (await fh.getFile()).text());
+    setIndex(json); await dbPut('kv','index',json); return true; }
+  catch(e){ if(e.name==='NotFoundError') toast(`Keine ${INDEX_NAME} im Ordner gefunden`); else toast('Index konnte nicht gelesen werden'); return false; }
+}
+let nameMap = null; // Dateiname -> Pfad, nur bei Bedarf aufgebaut (liest nur Namen, lädt keine Dateien)
+async function walk(h, prefix, out, depth){
+  for await (const [name, e] of h.entries()){
+    if(name.startsWith('.')) continue;
+    if(e.kind==='directory' && depth<6) await walk(e, prefix+name+'/', out, depth+1);
+    else if(e.kind==='file' && /\.pdf$/i.test(name)) out.set(norm(name), prefix+name);
+  }
+}
+async function fileFromDir(f){
+  if(!dir || !dirOk) return null;
+  const tryPath = async p => { let h = dir; const parts = p.split('/').filter(Boolean);
+    for(let i=0;i<parts.length-1;i++) h = await h.getDirectoryHandle(parts[i]);
+    return (await h.getFileHandle(parts[parts.length-1])).getFile(); };
+  if(f.path){ try { return await tryPath(f.path); } catch(e){} }
+  if(!nameMap){ nameMap = new Map(); try { await walk(dir,'',nameMap,0); } catch(e){} }
+  const p = nameMap.get(norm(f.name)); if(p){ try { return await tryPath(p); } catch(e){} }
+  return null;
+}
+async function getBlob(f){
+  const b = await dbGet('pdf', fkey(f)); if(b) return b;
+  return fileFromDir(f);
+}
+function updDirStat(){
+  $('#btnDir').hidden = !canDir; $('#btnDirRe').hidden = !(dir && !dirOk);
+  $('#dirStat').innerHTML = !canDir ? 'Dieser Browser kann keinen Ordner verbinden. Nutze Weg 2.' :
+    dir ? (dirOk ? `✓ Verbunden mit „${esc(dir.name)}“.` : `Ordner „${esc(dir.name)}“ ist bekannt, braucht aber deine Freigabe.`) : 'Noch kein Ordner verbunden.';
+  const bn = $('#banner');
+  if(!DATA.length){ bn.hidden=false; bn.innerHTML = `<span>Noch keine Führerliste geladen.</span><button class="btn sm pri" id="bnOpen">Topos verbinden</button>`; }
+  else if(dir && !dirOk){ bn.hidden=false; bn.innerHTML = `<span>Topos-Ordner braucht deine Freigabe.</span><button class="btn sm pri" id="bnRe">Freigeben</button>`; }
+  else bn.hidden = true;
+}
+$('#banner').addEventListener('click', e => { if(e.target.id==='bnOpen') openPanel(); if(e.target.id==='bnRe') reGrant(); });
+async function reGrant(){ if(!dir) return; try { dirOk = (await dir.requestPermission({mode:'read'}))==='granted'; } catch(e){ dirOk=false; }
+  if(dirOk){ nameMap=null; await loadIndexFromDir(); } updDirStat(); render(false); }
+$('#btnDir').onclick = async () => { try { const h = await window.showDirectoryPicker({id:'topos', mode:'read'}); nameMap=null; await connectDir(h); toast('Ordner verbunden'); }
+  catch(e){ if(e.name!=='AbortError') toast('Ordner konnte nicht verbunden werden'); } };
+$('#btnDirRe').onclick = reGrant;
+
+/* ---------- Karte ---------- */
+const map = L.map('map', {zoomControl:false, worldCopyJump:true, minZoom:2, maxZoom:18}).setView([46.3,8.2], 6);
+L.control.zoom({position:'bottomright'}).addTo(map);
+fetch('vendor/basemap/ne50m.json').then(r=>r.json()).then(g => {   // Grundkarte für unterwegs ohne Netz
+  L.geoJSON(g.land, {style:{color:'#b9b1a0',weight:.6,fillColor:'#efeadf',fillOpacity:1}, interactive:false}).addTo(map).bringToBack();
+  L.geoJSON(g.borders, {style:{color:'#9d9584',weight:.8,dashArray:'3 3',fill:false}, interactive:false}).addTo(map);
+  osm.bringToFront();
+}).catch(()=>{});
+const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18,
+  attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);
+const mkCluster = () => L.markerClusterGroup({showCoverageOnHover:false, maxClusterRadius:42});
+let cluster = mkCluster(); map.addLayer(cluster);
+const cragLayer = L.layerGroup();
+let favs = new Set(LS.get('favs', []));
+let typeOn = new Set(LS.get('types', Object.keys(TYP)));
+let onlyLocal = false, onlyFav = false;
+function icon(g, sub){
+  const cl = 'mk'+(g.ueb&&!sub?' ueb':'')+(sub?' sub':'')+(favs.has(g.id)?' fav':''), s = sub?12:18;
+  return L.divIcon({className:'', html:`<div class="${cl}" style="background:${COL[g.t]}"></div>`, iconSize:[s,s], iconAnchor:[s/2,s/2]});
+}
+
+/* ---------- Filter & Liste ---------- */
+const hay = g => norm([g.n,g.r,landName(g.c),TYP[g.t],g.y||'',...g.f.map(f=>f.name),...g.k.map(k=>k.n)].join(' '));
+function matches(g){
+  if(!typeOn.has(g.t)) return false;
+  if(onlyLocal && !g.f.some(isOffline)) return false;
+  if(onlyFav && !favs.has(g.id)) return false;
+  const q = norm($('#q').value); return !q || q.split(/\s+/).every(w => hay(g).includes(w));
+}
+let visible = [];
+function render(fit){
+  visible = DATA.filter(matches);
+  map.removeLayer(cluster); cluster = mkCluster(); map.addLayer(cluster); cragLayer.clearLayers();
+  const ms = [];
+  visible.forEach(g => {
+    const pts = (!g.k.length || g.ueb) ? g.p : g.p.slice(0,1);
+    pts.forEach((pt,i) => { const m = L.marker(pt, {icon:icon(g,i>0), title:g.n}); m.on('click', () => openDetail(g)); ms.push(m); });
+    g.k.forEach((k,i) => { const c = L.circleMarker(k.p, {radius:k.sub?4:6, color:'#fff', weight:1.5, fillColor:COL[g.t], fillOpacity:.95});
+      c.bindTooltip(k.n, {className:'cl', direction:'top', offset:[0,-4]}); c.on('click', () => openDetail(g,false,i)); cragLayer.addLayer(c); });
+  });
+  cluster.addLayers(ms); toggleCrags(); renderList();
+  if(fit && visible.length){ const pts = visible.flatMap(g => g.k.length ? g.k.map(k=>k.p) : g.p);
+    map.fitBounds(L.latLngBounds(pts), {padding:[40,40], maxZoom:11}); }
+}
+function toggleCrags(){ const on = map.getZoom() >= 9; if(on && !map.hasLayer(cragLayer)) map.addLayer(cragLayer); if(!on && map.hasLayer(cragLayer)) map.removeLayer(cragLayer); }
+map.on('zoomend', toggleCrags);
+function renderList(){
+  const nOff = DATA.filter(g=>g.f.some(isOffline)).length;
+  $('#cnt').textContent = DATA.length ? `${visible.length} von ${DATA.length} Führern` : 'Keine Führerliste';
+  $('#cntLoc').textContent = (dirOk ? 'Ordner verbunden · ' : '') + (nOff ? `${nOff} offline` : 'nichts offline');
+  if(!DATA.length){ $('#list').innerHTML = `<div class="empty">Tippe oben rechts auf das Ordner-Symbol und verbinde deinen Topos-Ordner oder lade die <code>${INDEX_NAME}</code>.</div>`; return; }
+  if(!visible.length){ $('#list').innerHTML = '<div class="empty">Keine Treffer.</div>'; return; }
+  const by = {}; visible.forEach(g => (by[g.c] = by[g.c] || []).push(g));
+  const order = [...Object.keys(LAND).filter(k=>by[k]), ...Object.keys(by).filter(k=>!LAND[k])];
+  $('#list').innerHTML = order.map(k => `<div class="grp">${esc(landName(k))} · ${by[k].length}</div>` +
+    by[k].sort((a,b)=>a.n.localeCompare(b.n,'de')).map(g => `<button class="it" data-id="${esc(g.id)}"><span class="sw" style="background:${COL[g.t]}"></span>
+      <span class="tx"><div class="nm">${favs.has(g.id)?'★ ':''}${esc(g.n)}</div><div class="rg">${esc(g.r)}${g.y?' · '+esc(g.y):''}${g.k.length?' · '+g.k.length+' Klettergärten':''}</div></span>
+      ${g.f.some(isOffline)?'<span class="bd loc">offline</span>':''}</button>`).join('')).join('');
+}
+function renderChips(){
+  $('#chips').innerHTML = Object.entries(TYP).map(([k,v]) => `<button class="chip ${typeOn.has(k)?'':'off'}" data-t="${k}"><span class="dot" style="background:${COL[k]}"></span>${v}</button>`).join('') +
+    `<button class="chip ${onlyFav?'sel':''}" data-f="fav">★ Favoriten</button><button class="chip ${onlyLocal?'sel':''}" data-f="loc">Nur offline</button>`;
+}
+$('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
+  if(b.dataset.t){ const t=b.dataset.t; typeOn.has(t)?typeOn.delete(t):typeOn.add(t); if(!typeOn.size) typeOn=new Set(Object.keys(TYP)); LS.set('types',[...typeOn]); }
+  if(b.dataset.f==='fav') onlyFav=!onlyFav; if(b.dataset.f==='loc') onlyLocal=!onlyLocal;
+  renderChips(); render(false); });
+let qT; $('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => render(true), 250); });
+
+/* ---------- Detailansicht ---------- */
+let cur = null;
+const byId = id => DATA.find(g => String(g.id) === String(id));
+function openDetail(g, fly, ci){
+  cur = g;
+  if(fly){ const pts = g.k.length ? g.k.map(k=>k.p) : g.p;
+    pts.length>1 ? map.fitBounds(L.latLngBounds(pts), {padding:[60,60], maxZoom:12}) : map.setView(pts[0], Math.max(map.getZoom(),10)); }
+  if(ci != null) map.setView(g.k[ci].p, Math.max(map.getZoom(),13));
+  const files = g.f.map((f,fi) => { const off = isOffline(f), k = fkey(f);
+    return `<div class="file">${f.lbl?`<div style="font-weight:600;font-size:14px;margin-bottom:2px">${esc(f.lbl)}</div>`:''}
+      <div class="fn">${esc(f.path||f.name)}${f.mb?' · '+f.mb+' MB':''}${off?' · <b>offline gespeichert</b>':''}</div><div class="row">
+      ${(off||dirOk) ? `<button class="btn ok" data-view="${fi}" data-pg="1">Öffnen</button>` : ''}
+      ${!off && dirOk ? `<button class="btn" data-save="${fi}">Offline speichern</button>` : ''}
+      ${!off ? `<label class="btn ${dirOk?'':'pri'}">${dirOk?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
+      ${off ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; }).join('');
+  const crags = g.k.length ? `<h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
+      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}</span>
+      <button class="btn sm" data-fly="${i}">Karte</button>
+      ${k.pg ? `<button class="btn sm ${(isOffline(g.f[k.fi]||{})||dirOk)?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') : '';
+  $('#dBody').innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px">
+      <button class="star ${favs.has(g.id)?'on':''}" id="dStar" aria-label="Favorit">★</button><h3>${esc(g.n)}</h3></div>
+    <div class="meta">${esc(g.r)} · ${esc(landName(g.c))}${g.y?' · Ausgabe '+esc(g.y):''}</div>
+    <div class="tags"><span class="tag t" style="background:${COL[g.t]}">${TYP[g.t]}</span>${g.ueb?'<span class="tag">überregional</span>':''}
+      ${g.k.length?'<span class="tag">Klettergärten mit Koordinaten aus dem PDF</span>':`<span class="tag">${esc(SRC[g.src]||'')}</span>`}</div>
+    ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${files}${crags}`;
+  $('#detail').classList.add('open');
+  if(ci != null) setTimeout(() => $('#crag'+ci)?.scrollIntoView({block:'center'}), 300);
+}
+$('#dClose').onclick = () => $('#detail').classList.remove('open');
+map.on('click', () => $('#detail').classList.remove('open'));
+$('#list').addEventListener('click', e => { const it = e.target.closest('.it'); if(it){ openDetail(byId(it.dataset.id), true); setSheet('min'); } });
+$('#dBody').addEventListener('click', async e => {
+  if(e.target.id==='dStar'){ favs.has(cur.id)?favs.delete(cur.id):favs.add(cur.id); LS.set('favs',[...favs]); render(false); openDetail(cur); return; }
+  const fl = e.target.closest('[data-fly]'); if(fl){ map.setView(cur.k[+fl.dataset.fly].p, 14); return; }
+  const v = e.target.closest('[data-view]'); if(v){ openViewer(cur, +v.dataset.view, +v.dataset.pg); return; }
+  const sv = e.target.closest('[data-save]'); if(sv){ await saveOffline(cur.f[+sv.dataset.save]); openDetail(cur); return; }
+  const d = e.target.closest('[data-del]'); if(d){ await dbDel('pdf', d.dataset.del); await refreshOffline(); openDetail(cur); toast('Offline-Kopie entfernt'); }
+});
+$('#dBody').addEventListener('change', async e => {
+  const inp = e.target.closest('[data-add]'); if(!inp || !inp.files[0]) return;
+  const key = inp.dataset.add, file = inp.files[0], want = ALLFILES.get(key).f.name;
+  if(norm(file.name)!==norm(want) && await ask(`Die gewählte Datei heißt „${file.name}“, erwartet war „${want}“. Trotzdem diesem Führer zuordnen?`, ['Abbrechen','Zuordnen'])!==1) return;
+  try { await storeBlob(key, file); await refreshOffline(); openDetail(cur); toast('Offline gespeichert'); } catch(err){ toast('Speichern fehlgeschlagen – evtl. ist der Speicher voll'); }
+});
+async function storeBlob(key, blob){ if(!db) throw new Error('kein Speicher'); await dbPut('pdf', key, blob.type==='application/pdf' ? blob : new Blob([blob], {type:'application/pdf'})); }
+async function saveOffline(f){
+  toast('Wird offline gespeichert …');
+  const file = await fileFromDir(f); if(!file){ toast('Datei im Ordner nicht gefunden'); return; }
+  try { await storeBlob(fkey(f), new Blob([await file.arrayBuffer()], {type:'application/pdf'})); await refreshOffline(); toast('Offline gespeichert'); }
+  catch(e){ toast('Speichern fehlgeschlagen – evtl. ist der Speicher voll'); }
+}
+
+/* ---------- PDF-Ansicht (lädt nur die benötigten Teile der Datei) ---------- */
+if(window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
+let vDoc = null, vPage = 1, vZoom = 1, vRender = null;
+async function openViewer(g, fi, pg){
+  const f = g.f[fi]; if(!f) return;
+  $('#vtitle').textContent = g.n; $('#viewer').classList.add('open'); $('#vmsg').textContent = 'Topo wird geöffnet …'; $('#vcan').style.display = 'none';
+  const blob = await getBlob(f);
+  if(!blob){ $('#vmsg').textContent = dir && !dirOk ? 'Bitte zuerst den Topos-Ordner freigeben.' : 'Dieses Topo ist weder offline gespeichert noch im verbundenen Ordner zu finden.'; return; }
+  try {
+    if(vDoc){ vDoc.destroy(); vDoc = null; }
+    class T extends pdfjsLib.PDFDataRangeTransport { requestDataRange(b,e){ blob.slice(b,e).arrayBuffer().then(buf => this.onDataRange(b, new Uint8Array(buf))); } }
+    const head = new Uint8Array(await blob.slice(0, Math.min(blob.size, 262144)).arrayBuffer());
+    vDoc = await pdfjsLib.getDocument({range:new T(blob.size, head), length:blob.size, rangeChunkSize:262144, disableAutoFetch:true, disableStream:true}).promise;
+    $('#vtot').textContent = '/ ' + vDoc.numPages; vZoom = 1; showPage(Math.min(Math.max(1, pg||1), vDoc.numPages));
+  } catch(err){ $('#vmsg').textContent = 'Das PDF konnte nicht geöffnet werden.'; }
+}
+async function showPage(n){
+  if(!vDoc) return; vPage = n; $('#vpg').value = n; $('#vmsg').textContent = 'Seite ' + n + ' wird geladen …';
+  try { if(vRender) vRender.cancel(); const p = await vDoc.getPage(n);
+    const w = $('#vscroll').clientWidth - 20, b = p.getViewport({scale:1}), s = (w/b.width)*vZoom, dpr = Math.min(window.devicePixelRatio||1, 2);
+    const vp = p.getViewport({scale:s*dpr}), c = $('#vcan'); c.width = vp.width; c.height = vp.height; c.style.width = (vp.width/dpr)+'px'; c.style.height = (vp.height/dpr)+'px';
+    vRender = p.render({canvasContext:c.getContext('2d'), viewport:vp}); await vRender.promise; vRender = null;
+    c.style.display = 'inline-block'; $('#vmsg').textContent = ''; $('#vscroll').scrollTop = 0;
+  } catch(err){ if(err && err.name==='RenderingCancelledException') return; $('#vmsg').textContent = 'Seite konnte nicht angezeigt werden.'; }
+}
+$('#vClose').onclick = () => $('#viewer').classList.remove('open');
+$('#vPrev').onclick = () => vPage>1 && showPage(vPage-1);
+$('#vNext').onclick = () => vDoc && vPage<vDoc.numPages && showPage(vPage+1);
+$('#vIn').onclick = () => { vZoom = Math.min(vZoom*1.4, 5); showPage(vPage); };
+$('#vOut').onclick = () => { vZoom = Math.max(vZoom/1.4, .5); showPage(vPage); };
+$('#vpg').addEventListener('change', e => { const n = parseInt(e.target.value,10); if(vDoc && n>=1 && n<=vDoc.numPages) showPage(n); else e.target.value = vPage; });
+document.addEventListener('keydown', e => { if(!$('#viewer').classList.contains('open')) return;
+  if(e.key==='ArrowRight') $('#vNext').click(); if(e.key==='ArrowLeft') $('#vPrev').click(); if(e.key==='Escape') $('#vClose').click(); });
+
+/* ---------- Import: Index, einzelne PDFs, ZIP (auch ZIP64) ---------- */
+function logBox(html){ $('#importLog').innerHTML = `<div class="stat">${html}</div>`; }
+$('#idxIn').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
+  try { const json = JSON.parse(await f.text()); setIndex(json); await dbPut('kv','index',json); updDirStat(); render(true); toast(`${DATA.length} Führer geladen`); }
+  catch(err){ toast(err.message || 'Index konnte nicht gelesen werden'); } });
+$('#fileIn').addEventListener('change', async e => {
+  const fs = [...e.target.files]; e.target.value = ''; let ok = 0, skip = [], fail = [];
+  for(let i=0;i<fs.length;i++){ const f = fs[i], hit = matchFile(f.name, f.size);
+    logBox(`Speichere ${i+1} / ${fs.length} …<div class="bar2"><i style="width:${(i+1)/fs.length*100}%"></i></div>`);
+    if(!hit){ skip.push(f.name); continue; } try { await storeBlob(fkey(hit), f); ok++; } catch(err){ fail.push(f.name); } }
+  logBox(`<b>${ok}</b> Topo(s) offline gespeichert.` + (skip.length?`<br>Nicht zugeordnet: ${skip.map(esc).join(', ')} – bitte direkt beim Führer holen.`:'') +
+    (fail.length?`<br><span style="color:#b3261e">Fehlgeschlagen: ${fail.map(esc).join(', ')}</span>`:''));
+  await refreshOffline();
+});
+async function rd(file,a,b){ return new DataView(await file.slice(a,b).arrayBuffer()); }
+const u64 = (v,o) => v.getUint32(o,true) + v.getUint32(o+4,true)*4294967296;
+async function zipEntries(file){
+  const tail = Math.min(file.size, 65557), v = await rd(file, file.size-tail, file.size); let p = -1;
+  for(let i=tail-22;i>=0;i--) if(v.getUint32(i,true)===0x06054b50){ p=i; break; }
+  if(p<0) throw new Error('Keine gültige ZIP-Datei');
+  let cnt=v.getUint16(p+10,true), cdSize=v.getUint32(p+12,true), cdOff=v.getUint32(p+16,true);
+  if(cnt===0xffff || cdSize===0xffffffff || cdOff===0xffffffff){
+    const at = file.size-tail+p-20, lv = await rd(file, at, at+20);
+    if(lv.getUint32(0,true)===0x07064b50){ const z=u64(lv,8), zv=await rd(file,z,z+56); cnt=u64(zv,32); cdSize=u64(zv,40); cdOff=u64(zv,48); } }
+  const cd = await rd(file, cdOff, cdOff+cdSize), dec = new TextDecoder('utf-8'), out = []; let o = 0;
+  while(o+46<=cd.byteLength && cd.getUint32(o,true)===0x02014b50){
+    const method=cd.getUint16(o+10,true); let comp=cd.getUint32(o+20,true), size=cd.getUint32(o+24,true);
+    const nl=cd.getUint16(o+28,true), el=cd.getUint16(o+30,true), cl=cd.getUint16(o+32,true); let off=cd.getUint32(o+42,true);
+    const name = dec.decode(new Uint8Array(cd.buffer, cd.byteOffset+o+46, nl));
+    let e = o+46+nl; const ee = e+el;
+    while(e+4<=ee){ const id=cd.getUint16(e,true), len=cd.getUint16(e+2,true);
+      if(id===1){ let q=e+4; if(size===0xffffffff){size=u64(cd,q);q+=8} if(comp===0xffffffff){comp=u64(cd,q);q+=8} if(off===0xffffffff){off=u64(cd,q);q+=8} }
+      e += 4+len; }
+    out.push({name, method, comp, size, off}); o = ee+cl;
+  }
+  return out;
+}
+async function zipExtract(file, en){
+  const lh = await rd(file, en.off, en.off+30), start = en.off+30+lh.getUint16(26,true)+lh.getUint16(28,true), raw = file.slice(start, start+en.comp);
+  if(en.method===0) return new Blob([raw], {type:'application/pdf'});
+  if(en.method!==8) throw new Error('Komprimierung nicht unterstützt');
+  if(typeof DecompressionStream==='undefined') throw new Error('Browser zu alt zum Entpacken');
+  return new Blob([await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob()], {type:'application/pdf'});
+}
+$('#zipIn').addEventListener('change', async e => {
+  const zips = [...e.target.files]; e.target.value = ''; if(!zips.length) return; let ok=0, have=0, fail=[], other=0;
+  for(const z of zips){
+    let list; try { list = await zipEntries(z); } catch(err){ fail.push(z.name+': '+err.message); continue; }
+    const idx = list.find(x => base(x.name)===INDEX_NAME);
+    if(idx){ try { const json = JSON.parse(await (await zipExtract(z,idx)).text()); setIndex(json); await dbPut('kv','index',json); render(false); } catch(err){} }
+    const pdfs = list.filter(x => /\.pdf$/i.test(x.name)); other += list.length - pdfs.length;
+    for(let i=0;i<pdfs.length;i++){ const en = pdfs[i], f = matchFile(en.name, en.size);
+      logBox(`${esc(z.name)}: ${i+1} / ${pdfs.length}<br><small>${esc(base(en.name))}</small><div class="bar2"><i style="width:${(i+1)/pdfs.length*100}%"></i></div>`);
+      if(!f){ other++; continue; } const k = fkey(f); if(offline.has(k)){ have++; continue; }
+      try { await storeBlob(k, await zipExtract(z,en)); offline.add(k); ok++; } catch(err){ fail.push(base(en.name)+' ('+(err.message||err.name)+')'); } }
+  }
+  logBox(`<b>${ok}</b> Topo(s) offline gespeichert${have?`, ${have} waren schon da`:''}.${other?`<br>${other} andere Dateien übersprungen.`:''}` +
+    (fail.length?`<br><span style="color:#b3261e">Probleme: ${fail.map(esc).join(', ')}</span>`:''));
+  await refreshOffline();
+});
+
+/* ---------- Speicher-Übersicht ---------- */
+async function refreshOffline(){ offline = new Set(await dbKeys('pdf')); render(false); updStat(); }
+async function updStat(){
+  let s = `<b>${offline.size}</b> Topo(s) offline auf diesem Gerät.`;
+  try { const est = await navigator.storage.estimate(); s += `<br>Belegt: ${(est.usage/1e9).toFixed(2)} GB von ca. ${(est.quota/1e9).toFixed(1)} GB.`;
+    const p = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    s += p ? '<br>✓ Speicher ist dauerhaft.' : '<br>Tipp: App zum Home-Bildschirm hinzufügen und „Speicher dauerhaft machen“ tippen, sonst kann der Browser die Offline-Topos löschen.'; } catch(e){}
+  if(!db) s = '<span style="color:#b3261e">Dieser Browser erlaubt hier keinen Offline-Speicher.</span>';
+  $('#stat').innerHTML = s;
+  $('#offList').innerHTML = [...offline].map(k => { const x = ALLFILES.get(k); return `<li>${esc(x ? x.g.n+': '+x.f.name : k)}</li>`; }).join('') || '<li>Noch keine.</li>';
+}
+function openPanel(){ $('#panel').classList.add('open'); updDirStat(); updStat(); }
+$('#btnLib').onclick = openPanel;
+$('#pClose').onclick = () => $('#panel').classList.remove('open');
+$('#panel').addEventListener('click', e => { if(e.target.id==='panel') $('#panel').classList.remove('open'); });
+$('#btnPersist').onclick = async () => { try { const p = await navigator.storage.persist(); toast(p ? 'Speicher ist jetzt dauerhaft' : 'Browser hat abgelehnt – erst zum Home-Bildschirm hinzufügen'); } catch(e){ toast('Nicht unterstützt'); } updStat(); };
+$('#btnWipe').onclick = async () => { if(await ask('Alle offline gespeicherten Topos auf diesem Gerät löschen? Dein Topos-Ordner bleibt unberührt.', ['Abbrechen','Löschen'])===1){ await dbClear('pdf'); await refreshOffline(); toast('Offline-Topos gelöscht'); } };
+$('#btnForget').onclick = async () => { if(await ask('Alles vergessen: Offline-Topos, Führerliste, Ordner-Freigabe und Favoriten auf diesem Gerät löschen?', ['Abbrechen','Alles löschen'])===1){
+  await dbClear('pdf'); await dbClear('kv'); try{ localStorage.clear(); }catch(e){} location.reload(); } };
+
+/* ---------- Liste & Standort ---------- */
+let state = 'mid';
+function setSheet(s){ state = s; const sh = $('#sheet'); sh.classList.remove('min','max'); if(s!=='mid') sh.classList.add(s); document.body.classList.toggle('smin', s==='min'); }
+let sy = null;
+$('#grab').addEventListener('click', () => setSheet(state==='min'?'mid':state==='mid'?'max':'min'));
+$('#grab').addEventListener('keydown', e => { if(e.key==='Enter'||e.key===' '){ e.preventDefault(); $('#grab').click(); } });
+$('#grab').addEventListener('touchstart', e => { sy = e.touches[0].clientY; }, {passive:true});
+$('#grab').addEventListener('touchend', e => { if(sy===null) return; const dy = e.changedTouches[0].clientY - sy; sy = null; if(Math.abs(dy)<25) return; e.preventDefault();
+  setSheet(dy<0 ? (state==='min'?'mid':'max') : (state==='max'?'mid':'min')); });
+let me = null;
+$('#btnLoc').onclick = () => { if(!navigator.geolocation){ toast('Standort nicht verfügbar'); return; }
+  navigator.geolocation.getCurrentPosition(p => { const ll = [p.coords.latitude, p.coords.longitude];
+    if(me) me.setLatLng(ll); else me = L.circleMarker(ll, {radius:8, color:'#fff', weight:3, fillColor:'#1f6fb2', fillOpacity:1}).addTo(map); map.setView(ll, 11); },
+    () => toast('Standort nicht verfügbar'), {timeout:10000}); };
+
+/* ---------- Start ---------- */
+(async () => {
+  renderChips();
+  await openDb();
+  const saved = await dbGet('kv','index'); if(saved){ try { setIndex(saved); } catch(e){} }
+  const h = await dbGet('kv','dir'); if(h && h.queryPermission){ dir = h; try { dirOk = (await h.queryPermission({mode:'read'}))==='granted'; } catch(e){} if(dirOk) await loadIndexFromDir(); }
+  await refreshOffline(); updDirStat(); render(false);
+  if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
+})();
+}

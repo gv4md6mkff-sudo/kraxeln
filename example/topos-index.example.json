@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "note": "Beispiel mit erfundenen Daten. Deine echte topos-index.json liegt nur in deinem Topos-Ordner.",
+  "guides": [
+    {
+      "id": "beispiel-1",
+      "n": "Beispielführer Musterfels",
+      "c": "DE",
+      "r": "Musterregion",
+      "t": "S",
+      "y": 2024,
+      "p": [[48.0, 9.0]],
+      "f": [{"path": "Deutschland/Beispielfuehrer.pdf", "size": 123456}],
+      "k": [
+        {"n": "Sektor Nord", "p": [48.01, 9.01], "pg": 12, "fi": 0},
+        {"n": "Sektor Süd", "p": [47.99, 8.99], "pg": 20, "fi": 0}
+      ]
+    }
+  ]
+}
