@@ -124,3 +124,16 @@ body.smin .leaflet-bottom{bottom:calc(78px + var(--safe-b))}
 .box h4{margin:18px 0 4px;font-size:15px}
 .hint{font-weight:400;color:var(--mute);font-size:13px}
 code{background:#efe9dc;padding:1px 5px;border-radius:5px;font-size:13px}
+
+.fld{display:block;font-size:13px;color:var(--mute);margin:8px 0}
+.fld input,.fld textarea{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fff;font-size:16px;color:var(--ink);font-family:inherit;resize:vertical}
+.fld input:focus-visible,.fld textarea:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+details summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
+#vcan{transition:opacity .15s}
+#vscroll{touch-action:pan-x pan-y pinch-zoom}
+
+.me{width:22px;height:22px;position:relative}
+.me i{position:absolute;inset:4px;border-radius:50%;background:#1c1b19;border:3px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.5)}
+.me::before{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid #1c1b19;opacity:.6;animation:mepulse 1.8s ease-out infinite}
+@keyframes mepulse{from{transform:scale(.5);opacity:.7}to{transform:scale(1.4);opacity:0}}
+.ibtn.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}

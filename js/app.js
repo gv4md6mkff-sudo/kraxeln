@@ -70,7 +70,6 @@ function matchFile(name, size){
   return c.length===1 ? c[0] : (c.find(f=>f.size && f.size===size) || null);
 }
 const isOffline = f => offline.has(fkey(f));
-const hasFile = g => g.f.some(f => isOffline(f) || dirOk);
 
 /* ---------- Ordner (Chrome/Edge am PC) ---------- */
 const canDir = 'showDirectoryPicker' in window;
@@ -103,25 +102,116 @@ async function fileFromDir(f){
   const p = nameMap.get(norm(f.name)); if(p){ try { return await tryPath(p); } catch(e){} }
   return null;
 }
-async function getBlob(f){
-  const b = await dbGet('pdf', fkey(f)); if(b) return b;
-  return fileFromDir(f);
-}
 function updDirStat(){
   $('#btnDir').hidden = !canDir; $('#btnDirRe').hidden = !(dir && !dirOk);
   $('#dirStat').innerHTML = !canDir ? 'Dieser Browser kann keinen Ordner verbinden. Nutze Weg 2.' :
     dir ? (dirOk ? `✓ Verbunden mit „${esc(dir.name)}“.` : `Ordner „${esc(dir.name)}“ ist bekannt, braucht aber deine Freigabe.`) : 'Noch kein Ordner verbunden.';
   const bn = $('#banner');
   if(!DATA.length){ bn.hidden=false; bn.innerHTML = `<span>Noch keine Führerliste geladen.</span><button class="btn sm pri" id="bnOpen">Topos verbinden</button>`; }
+  else if(GD.client && !GD.key && !gdTokenOk() && gdMap.size){ bn.hidden=false; bn.innerHTML = `<span>Für Google Drive bitte anmelden.</span><button class="btn sm pri" id="bnGd">Anmelden</button>`; }
   else if(dir && !dirOk){ bn.hidden=false; bn.innerHTML = `<span>Topos-Ordner braucht deine Freigabe.</span><button class="btn sm pri" id="bnRe">Freigeben</button>`; }
   else bn.hidden = true;
 }
-$('#banner').addEventListener('click', e => { if(e.target.id==='bnOpen') openPanel(); if(e.target.id==='bnRe') reGrant(); });
+$('#banner').addEventListener('click', async e => { if(e.target.id==='bnOpen') openPanel(); if(e.target.id==='bnRe') reGrant();
+  if(e.target.id==='bnGd'){ try { await gdSignIn(); toast('Mit Google angemeldet'); updDirStat(); render(false); } catch(err){ toast(err.message); } } });
 async function reGrant(){ if(!dir) return; try { dirOk = (await dir.requestPermission({mode:'read'}))==='granted'; } catch(e){ dirOk=false; }
   if(dirOk){ nameMap=null; await loadIndexFromDir(); } updDirStat(); render(false); }
 $('#btnDir').onclick = async () => { try { const h = await window.showDirectoryPicker({id:'topos', mode:'read'}); nameMap=null; await connectDir(h); toast('Ordner verbunden'); }
   catch(e){ if(e.name!=='AbortError') toast('Ordner konnte nicht verbunden werden'); } };
 $('#btnDirRe').onclick = reGrant;
+
+/* ---------- Google Drive (Standardquelle) ----------
+ * Ordner-Links, API-Schlüssel und Client-ID stehen NICHT im Code. Du trägst sie in der App ein,
+ * sie bleiben nur auf diesem Gerät (localStorage). Abrufe gehen direkt vom Browser zu Google. */
+let GD = Object.assign({links:'', key:'', client:''}, LS.get('gd', {}));
+let gdToken = null, gdTokenExp = 0, gdMap = new Map(), gdIndexId = null;
+const GAPI = 'https://www.googleapis.com/drive/v3/', FOLDER = 'application/vnd.google-apps.folder';
+const folderId = s => { const t = String(s).trim(); const m = t.match(/folders\/([\w-]{10,})/) || t.match(/[?&]id=([\w-]{10,})/) || t.match(/^([\w-]{20,})$/); return m ? m[1] : null; };
+const gdTokenOk = () => !!gdToken && Date.now() < gdTokenExp;
+const gdAuthOk = () => !!GD.key || gdTokenOk();
+function gdUrl(path, params){ const q = new URLSearchParams({supportsAllDrives:'true', ...params}); if(!gdTokenOk() && GD.key) q.set('key', GD.key); return GAPI + path + '?' + q; }
+const gdHeaders = extra => Object.assign(gdTokenOk() ? {Authorization:'Bearer '+gdToken} : {}, extra || {});
+async function gdFetch(path, params, extra){
+  const r = await fetch(gdUrl(path, params), {headers:gdHeaders(extra)});
+  if(r.status===401 || r.status===403 || r.status===404) throw new Error('Kein Zugriff. Ist der Ordner für „Jeder mit dem Link“ freigegeben, oder bist du mit Google angemeldet?');
+  if(!r.ok && r.status!==206) throw new Error('Google Drive meldet Fehler ' + r.status);
+  return r;
+}
+async function gdList(id, prefix, out, depth){
+  let pageToken = '';
+  do {
+    const j = await (await gdFetch('files', {q:`'${id}' in parents and trashed=false`, pageSize:'1000', includeItemsFromAllDrives:'true',
+      fields:'nextPageToken,files(id,name,mimeType,size,shortcutDetails)', ...(pageToken ? {pageToken} : {})})).json();
+    for(const f of j.files || []){
+      const sc = f.shortcutDetails, mt = sc ? sc.targetMimeType : f.mimeType, fid = sc ? sc.targetId : f.id;
+      if(mt===FOLDER){ if(depth < 6) await gdList(fid, prefix + f.name + '/', out, depth+1); }
+      else if(f.name===INDEX_NAME){ if(!gdIndexId) gdIndexId = fid; }
+      else if(/\.pdf$/i.test(f.name) || mt==='application/pdf'){ const n = norm(f.name); out.set(n, [...(out.get(n)||[]), {id:fid, size:+f.size||0, path:prefix+f.name}]); }
+    }
+    pageToken = j.nextPageToken || '';
+  } while(pageToken);
+}
+async function gdScan(){
+  const ids = GD.links.split(/\s+/).map(folderId).filter(Boolean);
+  if(!ids.length) throw new Error('Bitte mindestens einen Ordner-Link eintragen.');
+  if(!gdAuthOk()) throw new Error('Bitte einen API-Schlüssel eintragen oder mit Google anmelden.');
+  const out = new Map(); gdIndexId = null;
+  for(const id of ids) await gdList(id, '', out, 0);
+  gdMap = out; await dbPut('kv', 'gdList', {files:[...out], idx:gdIndexId}).catch(()=>{});
+  if(gdIndexId){ try { const json = await (await gdFetch('files/'+gdIndexId, {alt:'media'})).json(); setIndex(json); await dbPut('kv','index',json); } catch(e){} }
+  return out;
+}
+function gdEntry(f){ const c = gdMap.get(norm(f.name)) || []; return c.find(e => f.size && e.size===f.size) || c[0] || null; }
+const gdCan = f => gdAuthOk() && !!gdEntry(f);
+function loadGis(){ if(!GD.client || window.google?.accounts?.oauth2 || document.getElementById('gis')) return;
+  const sc = document.createElement('script'); sc.id = 'gis'; sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; document.head.appendChild(sc); }
+function gdSignIn(){ return new Promise((res, rej) => {
+  if(!GD.client) return rej(new Error('Bitte zuerst eine OAuth-Client-ID eintragen und speichern.'));
+  if(!window.google?.accounts?.oauth2){ loadGis(); return rej(new Error('Google-Anmeldung lädt noch – bitte gleich nochmal tippen.')); }
+  google.accounts.oauth2.initTokenClient({client_id:GD.client, scope:'https://www.googleapis.com/auth/drive.readonly',
+    callback:t => { if(t.error) return rej(new Error('Anmeldung abgebrochen')); gdToken = t.access_token; gdTokenExp = Date.now() + ((+t.expires_in||3600)-60)*1000; res(); }}).requestAccessToken();
+}); }
+function updGdStat(){
+  $('#gdLinks').value = GD.links; $('#gdKey').value = GD.key; $('#gdClient').value = GD.client;
+  let n = 0; gdMap.forEach(v => n += v.length);
+  const st = !GD.links ? 'Noch kein Google-Drive-Ordner eingetragen.' :
+    `${n ? `<b>${n}</b> PDFs in Google Drive gefunden.` : 'Ordner noch nicht eingelesen.'}` +
+    (GD.key ? ' Zugriff per API-Schlüssel.' : gdTokenOk() ? ' ✓ Mit Google angemeldet.' : GD.client ? ' Bitte mit Google anmelden.' : ' Es fehlt ein API-Schlüssel.');
+  $('#gdStat').innerHTML = st;
+}
+$('#gdSave').onclick = async () => {
+  GD = {links:$('#gdLinks').value.trim(), key:$('#gdKey').value.trim(), client:$('#gdClient').value.trim()}; LS.set('gd', GD); loadGis();
+  $('#gdStat').textContent = 'Lese Google Drive ein …';
+  try { const m = await gdScan(); let n = 0; m.forEach(v => n += v.length); toast(`${n} PDFs in Google Drive gefunden`); }
+  catch(e){ toast(e.message); }
+  updGdStat(); updDirStat(); render(false);
+};
+$('#gdSignIn').onclick = async () => { GD.client = $('#gdClient').value.trim(); LS.set('gd', GD);
+  try { await gdSignIn(); toast('Mit Google angemeldet'); if(GD.links) { await gdScan(); render(false); } } catch(e){ toast(e.message); } updGdStat(); };
+
+/* ---------- Quellen: offline → Google Drive → lokaler Ordner ---------- */
+function blobSource(b){ return {size:b.size, async init(){ this.head = new Uint8Array(await b.slice(0, Math.min(b.size, 262144)).arrayBuffer()); },
+  read:async (x,y) => new Uint8Array(await b.slice(x,y).arrayBuffer())}; }
+function gdSource(e){ let whole = null;   // lädt nur die Teile, die gerade angezeigt werden (HTTP-Range)
+  return {size:e.size, label:'Google Drive',
+    async init(){
+      const r = await gdFetch('files/'+e.id, {alt:'media'}, {Range:'bytes=0-262143'});
+      if(r.status===206){ const cr = r.headers.get('Content-Range'), tot = cr && +cr.split('/')[1]; if(tot) this.size = tot; this.head = new Uint8Array(await r.arrayBuffer());
+        if(!this.size){ const m = await (await gdFetch('files/'+e.id, {fields:'size'})).json(); this.size = +m.size; } }
+      else { whole = await r.blob(); this.size = whole.size; this.head = new Uint8Array(await whole.slice(0,262144).arrayBuffer()); }
+    },
+    async read(x,y){ if(whole) return new Uint8Array(await whole.slice(x,y).arrayBuffer());
+      const r = await gdFetch('files/'+e.id, {alt:'media'}, {Range:`bytes=${x}-${y-1}`});
+      if(r.status===200){ whole = await r.blob(); return new Uint8Array(await whole.slice(x,y).arrayBuffer()); }
+      return new Uint8Array(await r.arrayBuffer()); }
+  }; }
+async function getSource(f){
+  const b = await dbGet('pdf', fkey(f)); if(b) return Object.assign(blobSource(b), {label:'offline'});
+  const e = gdAuthOk() && gdEntry(f); if(e) return gdSource(e);
+  const file = await fileFromDir(f); if(file) return Object.assign(blobSource(file), {label:'Ordner'});
+  return null;
+}
+const canOpen = f => isOffline(f) || gdCan(f) || dirOk;
 
 /* ---------- Karte ---------- */
 const map = L.map('map', {zoomControl:false, worldCopyJump:true, minZoom:2, maxZoom:18}).setView([46.3,8.2], 6);
@@ -175,7 +265,7 @@ map.on('zoomend', toggleCrags);
 function renderList(){
   const nOff = DATA.filter(g=>g.f.some(isOffline)).length;
   $('#cnt').textContent = DATA.length ? `${visible.length} von ${DATA.length} Führern` : 'Keine Führerliste';
-  $('#cntLoc').textContent = (dirOk ? 'Ordner verbunden · ' : '') + (nOff ? `${nOff} offline` : 'nichts offline');
+  $('#cntLoc').textContent = (gdMap.size && gdAuthOk() ? 'Google Drive · ' : '') + (dirOk ? 'Ordner · ' : '') + (nOff ? `${nOff} offline` : 'nichts offline');
   if(!DATA.length){ $('#list').innerHTML = `<div class="empty">Tippe oben rechts auf das Ordner-Symbol und verbinde deinen Topos-Ordner oder lade die <code>${INDEX_NAME}</code>.</div>`; return; }
   if(!visible.length){ $('#list').innerHTML = '<div class="empty">Keine Treffer.</div>'; return; }
   const by = {}; visible.forEach(g => (by[g.c] = by[g.c] || []).push(g));
@@ -206,14 +296,14 @@ function openDetail(g, fly, ci){
   const files = g.f.map((f,fi) => { const off = isOffline(f), k = fkey(f);
     return `<div class="file">${f.lbl?`<div style="font-weight:600;font-size:14px;margin-bottom:2px">${esc(f.lbl)}</div>`:''}
       <div class="fn">${esc(f.path||f.name)}${f.mb?' · '+f.mb+' MB':''}${off?' · <b>offline gespeichert</b>':''}</div><div class="row">
-      ${(off||dirOk) ? `<button class="btn ok" data-view="${fi}" data-pg="1">Öffnen</button>` : ''}
-      ${!off && dirOk ? `<button class="btn" data-save="${fi}">Offline speichern</button>` : ''}
-      ${!off ? `<label class="btn ${dirOk?'':'pri'}">${dirOk?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
+      ${canOpen(f) ? `<button class="btn ok" data-view="${fi}" data-pg="1">Öffnen${!off&&gdCan(f)?' (Drive)':''}</button>` : ''}
+      ${!off && (gdCan(f)||dirOk) ? `<button class="btn" data-save="${fi}">Offline speichern</button>` : ''}
+      ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
       ${off ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; }).join('');
   const crags = g.k.length ? `<h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
       <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}</span>
       <button class="btn sm" data-fly="${i}">Karte</button>
-      ${k.pg ? `<button class="btn sm ${(isOffline(g.f[k.fi]||{})||dirOk)?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') : '';
+      ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') : '';
   $('#dBody').innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px">
       <button class="star ${favs.has(g.id)?'on':''}" id="dStar" aria-label="Favorit">★</button><h3>${esc(g.n)}</h3></div>
     <div class="meta">${esc(g.r)} · ${esc(landName(g.c))}${g.y?' · Ausgabe '+esc(g.y):''}</div>
@@ -242,8 +332,13 @@ $('#dBody').addEventListener('change', async e => {
 async function storeBlob(key, blob){ if(!db) throw new Error('kein Speicher'); await dbPut('pdf', key, blob.type==='application/pdf' ? blob : new Blob([blob], {type:'application/pdf'})); }
 async function saveOffline(f){
   toast('Wird offline gespeichert …');
-  const file = await fileFromDir(f); if(!file){ toast('Datei im Ordner nicht gefunden'); return; }
-  try { await storeBlob(fkey(f), new Blob([await file.arrayBuffer()], {type:'application/pdf'})); await refreshOffline(); toast('Offline gespeichert'); }
+  let blob = null;
+  try { const e = gdAuthOk() && gdEntry(f);
+    if(e) blob = await (await gdFetch('files/'+e.id, {alt:'media'})).blob();
+    else { const file = await fileFromDir(f); if(file) blob = new Blob([await file.arrayBuffer()]); }
+  } catch(err){ toast(err.message || 'Download fehlgeschlagen'); return; }
+  if(!blob){ toast('Datei weder in Google Drive noch im Ordner gefunden'); return; }
+  try { await storeBlob(fkey(f), new Blob([blob], {type:'application/pdf'})); await refreshOffline(); toast('Offline gespeichert'); }
   catch(e){ toast('Speichern fehlgeschlagen – evtl. ist der Speicher voll'); }
 }
 
@@ -253,26 +348,39 @@ let vDoc = null, vPage = 1, vZoom = 1, vRender = null;
 async function openViewer(g, fi, pg){
   const f = g.f[fi]; if(!f) return;
   $('#vtitle').textContent = g.n; $('#viewer').classList.add('open'); $('#vmsg').textContent = 'Topo wird geöffnet …'; $('#vcan').style.display = 'none';
-  const blob = await getBlob(f);
-  if(!blob){ $('#vmsg').textContent = dir && !dirOk ? 'Bitte zuerst den Topos-Ordner freigeben.' : 'Dieses Topo ist weder offline gespeichert noch im verbundenen Ordner zu finden.'; return; }
+  let src;
+  try { src = await getSource(f); } catch(err){ $('#vmsg').textContent = err.message; return; }
+  if(!src){ $('#vmsg').textContent = dir && !dirOk ? 'Bitte zuerst den Topos-Ordner freigeben.' : 'Dieses Topo ist weder offline gespeichert noch in Google Drive oder im verbundenen Ordner zu finden.'; return; }
   try {
     if(vDoc){ vDoc.destroy(); vDoc = null; }
-    class T extends pdfjsLib.PDFDataRangeTransport { requestDataRange(b,e){ blob.slice(b,e).arrayBuffer().then(buf => this.onDataRange(b, new Uint8Array(buf))); } }
-    const head = new Uint8Array(await blob.slice(0, Math.min(blob.size, 262144)).arrayBuffer());
-    vDoc = await pdfjsLib.getDocument({range:new T(blob.size, head), length:blob.size, rangeChunkSize:262144, disableAutoFetch:true, disableStream:true}).promise;
+    if(src.label==='Google Drive') $('#vmsg').textContent = 'Topo wird aus Google Drive geladen …';
+    await src.init();
+    class T extends pdfjsLib.PDFDataRangeTransport { requestDataRange(b,e){ src.read(b,e).then(buf => this.onDataRange(b, buf)).catch(()=>{}); } }
+    vDoc = await pdfjsLib.getDocument({range:new T(src.size, src.head), length:src.size, rangeChunkSize:262144, disableAutoFetch:true, disableStream:true}).promise;
     $('#vtot').textContent = '/ ' + vDoc.numPages; vZoom = 1; showPage(Math.min(Math.max(1, pg||1), vDoc.numPages));
-  } catch(err){ $('#vmsg').textContent = 'Das PDF konnte nicht geöffnet werden.'; }
+  } catch(err){ $('#vmsg').textContent = 'Das PDF konnte nicht geöffnet werden' + (err && err.message ? ': ' + err.message : '.'); }
 }
 async function showPage(n){
-  if(!vDoc) return; vPage = n; $('#vpg').value = n; $('#vmsg').textContent = 'Seite ' + n + ' wird geladen …';
+  if(!vDoc) return; vPage = n; $('#vpg').value = n; $('#vmsg').textContent = ''; $('#vcan').style.opacity = '.35';
   try { if(vRender) vRender.cancel(); const p = await vDoc.getPage(n);
     const w = $('#vscroll').clientWidth - 20, b = p.getViewport({scale:1}), s = (w/b.width)*vZoom, dpr = Math.min(window.devicePixelRatio||1, 2);
     const vp = p.getViewport({scale:s*dpr}), c = $('#vcan'); c.width = vp.width; c.height = vp.height; c.style.width = (vp.width/dpr)+'px'; c.style.height = (vp.height/dpr)+'px';
     vRender = p.render({canvasContext:c.getContext('2d'), viewport:vp}); await vRender.promise; vRender = null;
-    c.style.display = 'inline-block'; $('#vmsg').textContent = ''; $('#vscroll').scrollTop = 0;
+    c.style.display = 'inline-block'; c.style.opacity = '1'; $('#vmsg').textContent = ''; $('#vscroll').scrollTop = 0; $('#vscroll').scrollLeft = 0;
+    if(n < vDoc.numPages) vDoc.getPage(n+1).catch(()=>{});   // nächste Seite schon vorladen
   } catch(err){ if(err && err.name==='RenderingCancelledException') return; $('#vmsg').textContent = 'Seite konnte nicht angezeigt werden.'; }
 }
 $('#vClose').onclick = () => $('#viewer').classList.remove('open');
+/* Wischen: nach links = nächste Seite, nach rechts = vorige. Bei Zoom erst am Rand umblättern. */
+let sx = null, sy0 = null, st0 = 0;
+$('#vscroll').addEventListener('touchstart', e => { if(e.touches.length!==1){ sx = null; return; } sx = e.touches[0].clientX; sy0 = e.touches[0].clientY; st0 = Date.now(); }, {passive:true});
+$('#vscroll').addEventListener('touchmove', e => { if(e.touches.length!==1) sx = null; }, {passive:true});
+$('#vscroll').addEventListener('touchend', e => {
+  if(sx===null || !vDoc) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy0; sx = null;
+  if(Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)*1.5 || Date.now()-st0 > 800) return;
+  const sc = $('#vscroll'), atL = sc.scrollLeft <= 2, atR = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 2;
+  if(dx < 0 && atR) $('#vNext').click(); else if(dx > 0 && atL) $('#vPrev').click();
+}, {passive:true});
 $('#vPrev').onclick = () => vPage>1 && showPage(vPage-1);
 $('#vNext').onclick = () => vDoc && vPage<vDoc.numPages && showPage(vPage+1);
 $('#vIn').onclick = () => { vZoom = Math.min(vZoom*1.4, 5); showPage(vPage); };
@@ -353,13 +461,13 @@ async function updStat(){
   $('#stat').innerHTML = s;
   $('#offList').innerHTML = [...offline].map(k => { const x = ALLFILES.get(k); return `<li>${esc(x ? x.g.n+': '+x.f.name : k)}</li>`; }).join('') || '<li>Noch keine.</li>';
 }
-function openPanel(){ $('#panel').classList.add('open'); updDirStat(); updStat(); }
+function openPanel(){ $('#panel').classList.add('open'); updGdStat(); updDirStat(); updStat(); }
 $('#btnLib').onclick = openPanel;
 $('#pClose').onclick = () => $('#panel').classList.remove('open');
 $('#panel').addEventListener('click', e => { if(e.target.id==='panel') $('#panel').classList.remove('open'); });
 $('#btnPersist').onclick = async () => { try { const p = await navigator.storage.persist(); toast(p ? 'Speicher ist jetzt dauerhaft' : 'Browser hat abgelehnt – erst zum Home-Bildschirm hinzufügen'); } catch(e){ toast('Nicht unterstützt'); } updStat(); };
 $('#btnWipe').onclick = async () => { if(await ask('Alle offline gespeicherten Topos auf diesem Gerät löschen? Dein Topos-Ordner bleibt unberührt.', ['Abbrechen','Löschen'])===1){ await dbClear('pdf'); await refreshOffline(); toast('Offline-Topos gelöscht'); } };
-$('#btnForget').onclick = async () => { if(await ask('Alles vergessen: Offline-Topos, Führerliste, Ordner-Freigabe und Favoriten auf diesem Gerät löschen?', ['Abbrechen','Alles löschen'])===1){
+$('#btnForget').onclick = async () => { if(await ask('Alles vergessen: Offline-Topos, Führerliste, Google-Drive-Links und -Schlüssel, Ordner-Freigabe und Favoriten auf diesem Gerät löschen?', ['Abbrechen','Alles löschen'])===1){
   await dbClear('pdf'); await dbClear('kv'); try{ localStorage.clear(); }catch(e){} location.reload(); } };
 
 /* ---------- Liste & Standort ---------- */
@@ -371,17 +479,29 @@ $('#grab').addEventListener('keydown', e => { if(e.key==='Enter'||e.key===' '){ 
 $('#grab').addEventListener('touchstart', e => { sy = e.touches[0].clientY; }, {passive:true});
 $('#grab').addEventListener('touchend', e => { if(sy===null) return; const dy = e.changedTouches[0].clientY - sy; sy = null; if(Math.abs(dy)<25) return; e.preventDefault();
   setSheet(dy<0 ? (state==='min'?'mid':'max') : (state==='max'?'mid':'min')); });
-let me = null;
-$('#btnLoc').onclick = () => { if(!navigator.geolocation){ toast('Standort nicht verfügbar'); return; }
-  navigator.geolocation.getCurrentPosition(p => { const ll = [p.coords.latitude, p.coords.longitude];
-    if(me) me.setLatLng(ll); else me = L.circleMarker(ll, {radius:8, color:'#fff', weight:3, fillColor:'#1f6fb2', fillOpacity:1}).addTo(map); map.setView(ll, 11); },
-    () => toast('Standort nicht verfügbar'), {timeout:10000}); };
+/* Eigener Standort: schwarzer Punkt mit pulsierendem Ring und Genauigkeitskreis –
+   bewusst in keiner der Gebietsfarben, damit er nie mit einem Marker verwechselt wird. */
+let me = null, meAcc = null, watchId = null;
+const meIcon = L.divIcon({className:'', html:'<div class="me"><i></i></div>', iconSize:[22,22], iconAnchor:[11,11]});
+$('#btnLoc').onclick = () => {
+  if(!navigator.geolocation){ toast('Standort nicht verfügbar'); return; }
+  if(watchId !== null){ navigator.geolocation.clearWatch(watchId); watchId = null; $('#btnLoc').classList.remove('on');
+    if(me){ map.removeLayer(me); map.removeLayer(meAcc); me = meAcc = null; } return; }
+  let first = true; $('#btnLoc').classList.add('on');
+  watchId = navigator.geolocation.watchPosition(p => { const ll = [p.coords.latitude, p.coords.longitude], acc = Math.min(p.coords.accuracy || 0, 5000);
+    if(!me){ meAcc = L.circle(ll, {radius:acc, color:'#1c1b19', weight:1, opacity:.4, fillColor:'#1c1b19', fillOpacity:.08, interactive:false}).addTo(map);
+      me = L.marker(ll, {icon:meIcon, zIndexOffset:1000, keyboard:false, title:'Mein Standort'}).addTo(map); }
+    else { me.setLatLng(ll); meAcc.setLatLng(ll).setRadius(acc); }
+    if(first){ map.setView(ll, Math.max(map.getZoom(), 11)); first = false; } },
+    () => { toast('Standort nicht verfügbar'); $('#btnLoc').click(); }, {enableHighAccuracy:true, timeout:15000, maximumAge:10000}); };
 
 /* ---------- Start ---------- */
 (async () => {
   renderChips();
   await openDb();
   const saved = await dbGet('kv','index'); if(saved){ try { setIndex(saved); } catch(e){} }
+  const gl = await dbGet('kv','gdList'); if(gl && gl.files){ gdMap = new Map(gl.files); gdIndexId = gl.idx || null; }
+  loadGis();
   const h = await dbGet('kv','dir'); if(h && h.queryPermission){ dir = h; try { dirOk = (await h.queryPermission({mode:'read'}))==='granted'; } catch(e){} if(dirOk) await loadIndexFromDir(); }
   await refreshOffline(); updDirStat(); render(false);
   if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});

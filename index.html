@@ -7,7 +7,7 @@
 <meta name="description" content="Persönlicher Kletterführer: Karte mit Gebieten, Topos aus dem eigenen Ordner.">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://*.tile.openstreetmap.org; connect-src 'self' https://*.tile.openstreetmap.org; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.googleusercontent.com; connect-src 'self' https://*.tile.openstreetmap.org https://www.googleapis.com https://accounts.google.com; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="theme-color" content="#1c1b19">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -42,7 +42,18 @@
   <h3>Meine Topos</h3>
   <p>Die Topos bleiben bei dir. Diese Seite lädt nichts hoch und speichert nichts auf einem Server.</p>
 
-  <h4>1 · Topos-Ordner verbinden <span class="hint">(PC mit Chrome oder Edge)</span></h4>
+  <h4>1 · Google Drive <span class="hint">(Standard)</span></h4>
+  <p>Link(s) zu deinen Topos-Ordnern in Google Drive, einer pro Zeile. Links und Schlüssel werden <b>nur auf diesem Gerät</b> gespeichert und stehen nicht im Code. Die App lädt jeweils nur die Seiten, die du ansiehst.</p>
+  <label class="fld">Ordner-Link(s)<textarea id="gdLinks" rows="2" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" spellcheck="false"></textarea></label>
+  <label class="fld">API-Schlüssel <span class="hint">(für Ordner, die für „Jeder mit dem Link“ freigegeben sind)</span><input id="gdKey" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
+  <details><summary>Ordner nur für dich freigegeben? Mit Google anmelden</summary>
+    <label class="fld">OAuth-Client-ID<input id="gdClient" autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
+    <button class="btn" id="gdSignIn">Mit Google anmelden</button>
+  </details>
+  <div class="row" style="margin-top:10px"><button class="btn pri" id="gdSave">Speichern &amp; einlesen</button></div>
+  <div class="stat" id="gdStat"></div>
+
+  <h4>2 · Topos-Ordner am PC <span class="hint">(iCloud, mit Chrome oder Edge)</span></h4>
   <p>Wähle deinen iCloud-Ordner „Topos“. Die App öffnet jeweils nur das Topo, das du ansiehst. Mit „Speicher optimieren“ in iCloud wird nichts vorab heruntergeladen.</p>
   <div class="row">
     <button class="btn pri" id="btnDir">Ordner wählen …</button>
@@ -50,7 +61,7 @@
   </div>
   <div class="stat" id="dirStat"></div>
 
-  <h4>2 · Ohne Ordner <span class="hint">(iPhone, Android, andere Browser)</span></h4>
+  <h4>3 · Import per Download <span class="hint">(iCloud Drive über die Dateien-App, iPhone, Android)</span></h4>
   <p>Einmal die Datei <code>topos-index.json</code> aus deinem Topos-Ordner laden. Danach einzelne Topos über die Dateien-App holen. Sie werden dann offline gespeichert.</p>
   <div class="row">
     <label class="btn pri" for="idxIn">Index laden …</label>
