@@ -9,14 +9,49 @@
       "r": "Musterregion",
       "t": "S",
       "y": 2024,
-      "p": [[48.0, 9.0]],
-      "f": [{"path": "Deutschland/Beispielfuehrer.pdf", "size": 123456}],
+      "p": [
+        [
+          48.0,
+          9.0
+        ]
+      ],
+      "f": [
+        {
+          "path": "Deutschland/Beispielfuehrer.pdf",
+          "size": 123456
+        }
+      ],
       "k": [
-        {"n": "Sektor Nord", "p": [48.01, 9.01], "pg": 12, "fi": 0},
-        {"n": "Sektor Süd", "p": [47.99, 8.99], "pg": 20, "fi": 0}
+        {
+          "n": "Sektor Nord",
+          "p": [
+            48.01,
+            9.01
+          ],
+          "pg": 12,
+          "fi": 0,
+          "a": "S SW",
+          "pk": [
+            48.012,
+            9.012
+          ]
+        },
+        {
+          "n": "Sektor Süd",
+          "p": [
+            47.99,
+            8.99
+          ],
+          "pg": 20,
+          "fi": 0
+        }
       ],
       "s": [
-        {"n": "Kapitel ohne Koordinaten", "pg": 34}
+        {
+          "n": "Kapitel ohne Koordinaten",
+          "pg": 34,
+          "a": "N"
+        }
       ]
     }
   ]

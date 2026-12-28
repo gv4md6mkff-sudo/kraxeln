@@ -143,3 +143,21 @@ details summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
 .me::before{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid #1c1b19;opacity:.6;animation:mepulse 1.8s ease-out infinite}
 @keyframes mepulse{from{transform:scale(.5);opacity:.7}to{transform:scale(1.4);opacity:0}}
 .ibtn.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+
+/* Ausrichtung und Sonne */
+#fpanel{position:fixed;z-index:11;left:10px;right:10px;top:calc(104px + var(--safe-t));max-width:430px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;box-shadow:0 6px 24px rgba(40,34,20,.18)}
+.fr{display:flex;align-items:center;gap:12px;font-size:14px;min-height:34px}.fr b{margin-right:auto}
+.lnk{font:inherit;color:#1f5e8c;background:none;border:0;padding:8px 2px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.dirs{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin:4px 0 8px}
+.dbtn{font:inherit;font-size:14px;font-weight:600;height:40px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);cursor:pointer;padding:0}
+.dbtn.on{background:#e0662b;border-color:#e0662b;color:#fff}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{font:inherit;font-size:14px;border:0;background:#fff;color:var(--ink);padding:9px 12px;cursor:pointer}.seg button.on{background:var(--ink);color:var(--paper)}
+.sr label{display:flex;align-items:center;gap:8px;flex:1}.sr output{font-weight:600;font-variant-numeric:tabular-nums}.sr input[type=range]{flex:1;min-width:60px;accent-color:#e0662b}
+#fpanel input[type=date],.sunh input{font:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;padding:5px 6px;background:#fff;color:var(--ink)}
+.ab{display:flex;align-items:center;gap:5px;font-size:13px;color:#5b5548;margin-top:3px}.note .ab{display:inline-flex;margin:0 6px 0 0;vertical-align:middle;font-weight:600}
+.cmp{flex:none}
+.sunb{background:#fff8ea;border:1px solid #f0e2c2;border-radius:12px;padding:10px 12px;margin:4px 0 10px}
+.sunh{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}
+.bar2{position:relative;height:16px;border-radius:8px;background:#c9ced3;margin:10px 0 2px;overflow:hidden}.bar2 i{position:absolute;top:0;bottom:0;background:#f5b335}.bar2 u{position:absolute;top:0;bottom:0;width:2px;background:#1c1b19}
+.ticks{display:flex;justify-content:space-between;padding:0 calc(100%/17);font-size:11px;color:var(--mute);margin-bottom:4px}
+.sunb .row{margin-top:8px}.sunb a.btn{text-decoration:none}

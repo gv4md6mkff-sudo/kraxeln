@@ -54,14 +54,17 @@ let offline = new Set();            // Schlüssel offline gespeicherter Dateien
 let dir = null, dirOk = false;      // verbundener Ordner (File System Access API)
 const fkey = f => norm(f.path || f.name);
 
+const DIR = ['N','NE','E','SE','S','SW','W','NW'], DE = {N:'N',NE:'NO',E:'O',SE:'SO',S:'S',SW:'SW',W:'W',NW:'NW'};
+const asp = a => (Array.isArray(a) ? a : String(a||'').split(/[\s,;/]+/)).filter(x => DIR.includes(x));
 function setIndex(json){
   const list = Array.isArray(json) ? json : (json && json.guides);
   if(!Array.isArray(list)) throw new Error('Das ist keine gültige topos-index.json');
   DATA = list.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
     src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
     f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||'', alt:(Array.isArray(f.alt)?f.alt:[]).map(String)})),
-    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub})),
-    s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0}))
+    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null})),
+    a:asp(g.a), aq:g.aq||'', sun:g.sun||'', pk:Array.isArray(g.pk)?g.pk:null,
+    s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0, a:asp(x.a)}))
   })).filter(g => g.p.length || g.k.length);
   ALLFILES = new Map(); BYNAME = new Map();
   DATA.forEach(g => g.f.forEach(f => { ALLFILES.set(fkey(f), {g,f}); [f.name,...f.alt].forEach(x => { const n=norm(x); BYNAME.set(n, [...(BYNAME.get(n)||[]), f]); }); }));
@@ -226,7 +229,7 @@ fetch('vendor/basemap/ne50m.json').then(r=>r.json()).then(g => {
   L.geoJSON(g.borders, {pane:'base', renderer:baseRenderer, style:{color:'#9d9584',weight:.8,dashArray:'3 3',fill:false}, interactive:false}).addTo(map);
 }).catch(()=>{});
 const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18,
-  attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'}).addTo(map);
+  attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Höhen: AWS Terrain Tiles'}).addTo(map);
 const mkCluster = () => L.markerClusterGroup({showCoverageOnHover:false, maxClusterRadius:42});
 let cluster = mkCluster(); map.addLayer(cluster);
 const cragLayer = L.layerGroup();
@@ -244,9 +247,104 @@ function matches(g){
   if(!typeOn.has(g.t)) return false;
   if(onlyLocal && !g.f.some(isOffline)) return false;
   if(onlyFav && !favs.has(g.id)) return false;
+  if(dirOn.size && !dirHit(g.a) && !g.k.some(k => kDir(k)) && !g.s.some(x => dirHit(x.a))) return false;
   const q = norm($('#q').value); return !q || q.split(/\s+/).every(w => hay(g).includes(w));
 }
-let visible = [];
+let visible = [], qT = 0;
+/* ---------- Ausrichtung und Sonne ---------- */
+let dirOn = new Set(), sunMode = '', sunH = 13, sunD = isoToday();
+function isoToday(){ const d = new Date(); return new Date(d - d.getTimezoneOffset()*6e4).toISOString().slice(0,10); }
+const aTxt = a => a.map(d => DE[d]).join(' · ');
+const hm = m => String(Math.floor(m/60)).padStart(2,'0')+':'+String(Math.round(m%60)).padStart(2,'0');
+const dirHit = a => a.some(d => dirOn.has(d));
+/* Ausrichtung aus dem Führer, sonst Hangrichtung aus dem Höhenmodell (nur wenn schon berechnet) */
+function kAsp(k){ if(k.a.length) return k.a; const t = terr.get(tkey(k.p)); return t && t.sl >= 12 ? [DIR[Math.round(t.as/45)%8]] : []; }
+const kDir = k => !dirOn.size || dirHit(kAsp(k));
+function kSun(g,k){ if(!sunMode) return true; const t = terr.get(tkey(k.p)); if(!t) return false;
+  const lit = isLit(k.p, t, g.t==='B' ? [] : k.a, dayStart(sunD, tzOf(g,k.p)) + sunH*36e5); return sunMode==='sun' ? lit : !lit; }
+function compass(a, size=22){
+  const c = 12, wedge = d => { const m = DIR.indexOf(d)*45-90, p = x => `${(c+10*Math.cos(x*Math.PI/180)).toFixed(1)},${(c+10*Math.sin(x*Math.PI/180)).toFixed(1)}`; return `<path d="M${c},${c}L${p(m-22.5)}A10,10 0 0 1 ${p(m+22.5)}Z" fill="#e0662b"/>`; };
+  return `<svg class="cmp" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#fff" stroke="#8b8475"/>${a.map(wedge).join('')}<path d="M12 1.5v3" stroke="#1c1b19" stroke-width="1.6"/></svg>`; }
+const aBadge = (a, est) => a.length ? `<span class="ab" title="Ausrichtung ${aTxt(a)}${est?' (Hang)':''}">${compass(a)}${est?'≈ ':''}${aTxt(a)}</span>` : '';
+
+/* Höhenmodell: freie Terrarium-Kacheln (AWS Open Data). Nur Kachelnummern gehen raus, keine Führerdaten. */
+const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/', demT = new Map(), terr = new Map();
+const tkey = p => p[0].toFixed(4)+','+p[1].toFixed(4);
+function demTile(x,y){ const k = x+'/'+y; if(!demT.has(k)) demT.set(k, (async () => {
+    const r = await fetch(DEM+k+'.png'); if(!r.ok) throw new Error('Höhendaten nicht erreichbar'); const bl = await r.blob(); let bm;
+    try { bm = await createImageBitmap(bl, {colorSpaceConversion:'none', premultiplyAlpha:'none'}); } catch(e){ bm = await createImageBitmap(bl); }
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x2 = c.getContext('2d', {willReadFrequently:true}); x2.drawImage(bm,0,0);
+    const d = x2.getImageData(0,0,256,256).data, h = new Float32Array(65536); for(let i=0;i<65536;i++) h[i] = d[i*4]*256 + d[i*4+1] + d[i*4+2]/256 - 32768; return h; })().catch(e => { demT.delete(k); throw e; }));
+  return demT.get(k); }
+const RAD = Math.PI/180;
+const pxy = (la,lo) => { const n = 1024*256; return [(lo+180)/360*n-.5, (1-Math.asinh(Math.tan(la*RAD))/Math.PI)/2*n-.5]; };
+async function terrainAt(p){
+  const [la,lo] = p, cos = Math.cos(la*RAD), R = 22000, T = new Map();
+  const [xa,ya] = pxy(la+R/111200, lo-R/(111200*cos)), [xb,yb] = pxy(la-R/111200, lo+R/(111200*cos)), jobs = [];
+  for(let x=Math.floor(xa/256); x<=Math.floor(xb/256)+0; x++) for(let y=Math.floor(ya/256); y<=Math.floor(yb/256); y++) jobs.push(demTile(x,y).then(h => T.set(x*2048+y,h), () => {}));
+  await Promise.all(jobs);
+  const H = (a,o) => { const [x,y] = pxy(a,o), x0 = Math.floor(x), y0 = Math.floor(y), fx = x-x0, fy = y-y0; let v = 0;
+    for(let q=0;q<4;q++){ const X = x0+(q&1), Y = y0+(q>>1), t = T.get((X>>8)*2048+(Y>>8)); if(!t) return null; v += t[(Y&255)*256+(X&255)] * ((q&1)?fx:1-fx) * ((q>>1)?fy:1-fy); } return v; };
+  const off = (d,az) => [la+d*Math.cos(az*RAD)/111200, lo+d*Math.sin(az*RAD)/(111200*cos)];
+  const e = H(la,lo); if(e===null) throw new Error('Höhendaten nicht erreichbar');
+  const gx = H(...off(150,90))-H(...off(150,270)), gy = H(...off(150,0))-H(...off(150,180)), hz = [];
+  for(let az=0; az<360; az+=3){ let m = -5; for(let d=150; d<R; d += Math.max(90,d*.03)){ const q = H(...off(d,az)); if(q===null) break; const v = Math.atan2(q-e-3-d*d*.87/12742000, d)/RAD; if(v>m) m = v; } hz.push(Math.round(m*10)/10); }
+  return {e:Math.round(e), sl:Math.round(Math.atan(Math.hypot(gx,gy)/300)/RAD), as:Math.round((Math.atan2(-gx,-gy)/RAD+360)%360), hz};
+}
+function sunPos(la,lo,ms){   // NOAA-Näherung: Höhe und Azimut der Sonne in Grad
+  const d = new Date(ms), doy = (Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())-Date.UTC(d.getUTCFullYear(),0,0))/864e5, ut = d.getUTCHours()+d.getUTCMinutes()/60;
+  const g = 2*Math.PI/365*(doy-1+(ut-12)/24), S = Math.sin, C = Math.cos;
+  const eq = 229.18*(.000075+.001868*C(g)-.032077*S(g)-.014615*C(2*g)-.040849*S(2*g)), de = .006918-.399912*C(g)+.070257*S(g)-.006758*C(2*g)+.000907*S(2*g)-.002697*C(3*g)+.00148*S(3*g);
+  const ha = ((ut*60+eq+4*lo)/4-180)*RAD, p = la*RAD;
+  return [Math.asin(S(p)*S(de)+C(p)*C(de)*C(ha))/RAD, (Math.atan2(S(ha), C(ha)*S(p)-Math.tan(de)*C(p))/RAD+180+360)%360]; }
+function isLit(p, t, a, ms){ const [el,az] = sunPos(p[0],p[1],ms), k = az/3, i = Math.floor(k)%120, f = k-Math.floor(k);
+  if(el <= Math.max(-.3, t.hz[i]*(1-f)+t.hz[(i+1)%120]*f)) return false;
+  return !a.length || a.some(d => Math.cos((az-DIR.indexOf(d)*45)*RAD)*Math.cos(el*RAD) > .05); }
+const TZ = {PT:'Europe/Lisbon',GR:'Europe/Athens',RO:'Europe/Bucharest',TR:'Europe/Istanbul',TN:'Africa/Tunis',CN:'Asia/Shanghai',IN:'Asia/Kolkata',LA:'Asia/Vientiane',NZ:'Pacific/Auckland',GB:'Europe/London'};
+const tzOf = (g,p) => g.c==='US' ? (p[0]>52 ? 'America/Anchorage' : p[1]<-114.1 ? 'America/Los_Angeles' : 'America/Denver') : TZ[g.c] || 'Europe/Berlin';
+function dayStart(iso, tz){ const u = Date.parse(iso+'T12:00:00Z'), f = new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',day:'2-digit',hourCycle:'h23'}).formatToParts(new Date(u));
+  const v = t => +f.find(x => x.type===t).value, dd = v('day')-new Date(u).getUTCDate(); return u - ((dd===0?0:(dd===1||dd<-1)?1:-1)*1440 + v('hour')*60 + v('minute'))*6e4; }
+function sunWin(p, t, a, iso, tz){ const s = dayStart(iso,tz), o = []; let on = null;
+  for(let m=0;m<=1440;m+=5){ const l = m<1440 && isLit(p,t,a,s+m*6e4); if(l && on===null) on = m; if(!l && on!==null){ if(m-on>=10) o.push([on,m]); on = null; } } return o; }
+const terrFail = new Set(); let terrBusy = false, terrErr = '', terrSaved = 0;
+async function loadTerrain(list){
+  if(terrBusy) return; terrBusy = true; terrErr = ''; let n = 0;
+  const todo = [...new Map(list.map(p => [tkey(p),p])).values()].slice(0,500);
+  let ok = 0; for(const p of todo){ if(!terr.has(tkey(p))) try { terr.set(tkey(p), await terrainAt(p)); ok++; } catch(e){ terrFail.add(tkey(p)); } if(++n%25===0){ $('#fNote').textContent = `Berechne Sonne … ${n} von ${todo.length}`; await new Promise(r => setTimeout(r)); } }
+  if(!ok && todo.length) terrErr = 'Für die Sonnenberechnung wird einmal Internet gebraucht.';
+  terrBusy = false; if(terr.size > terrSaved){ terrSaved = terr.size; dbPut('kv','terr',[...terr].slice(-3000)).catch(()=>{}); }
+  drawCrags();
+}
+function sunNote(n){ const e = $('#fNote'); if(!e || $('#fpanel').hidden) return;
+  e.textContent = (!n && terrErr) || (sunMode && map.getZoom()<9 ? 'Zoome weiter hinein: Sonne und Schatten werden für den sichtbaren Ausschnitt berechnet.' : (dirOn.size||sunMode) && map.getZoom()>=9 ? `${n||0} passende Punkte im Ausschnitt` : 'Ausrichtung aus den Führern. Wo sie fehlt, zählt die Hangrichtung.'); }
+function drawFilter(){
+  const b = d => `<button class="dbtn ${dirOn.has(d)?'on':''}" data-d="${d}" aria-pressed="${dirOn.has(d)}">${DE[d]}</button>`;
+  $('#fpanel').innerHTML = `<div class="fr"><b>Ausrichtung</b><button class="lnk" data-p="S">Südseitig</button><button class="lnk" data-p="N">Nordseitig</button><button class="lnk" data-p="">Alle</button></div>
+    <div class="dirs">${DIR.map(b).join('')}</div>
+    <div class="fr"><b>Sonne</b><span class="seg">${[['','egal'],['sun','sonnig'],['shade','schattig']].map(([v,t]) => `<button data-s="${v}" class="${sunMode===v?'on':''}">${t}</button>`).join('')}</span></div>
+    <div class="fr sr" ${sunMode?'':'hidden'}><label>um <output id="fH">${hm(sunH*60)}</output><input type="range" id="fHr" min="6" max="21" step="0.5" value="${sunH}" aria-label="Uhrzeit"></label><input type="date" id="fD" value="${sunD}" aria-label="Datum"></div>
+    <div class="hint" id="fNote" role="status"></div>`; sunNote(cragLayer.getLayers().length);
+}
+$('#fpanel').addEventListener('click', e => { const t = e.target.closest('button'); if(!t) return;
+  if(t.dataset.d) dirOn.has(t.dataset.d) ? dirOn.delete(t.dataset.d) : dirOn.add(t.dataset.d);
+  else if('p' in t.dataset) dirOn = new Set({S:['SE','S','SW'],N:['NW','N','NE'],'':[]}[t.dataset.p]);
+  else if('s' in t.dataset) sunMode = t.dataset.s;
+  terrFail.clear(); terrErr = ''; renderChips(); drawFilter(); render(false); });
+$('#fpanel').addEventListener('input', e => { if(e.target.id==='fHr'){ sunH = +e.target.value; $('#fH').textContent = hm(sunH*60); clearTimeout(qT); qT = setTimeout(() => { renderChips(); drawCrags(); }, 120); } });
+$('#fpanel').addEventListener('change', e => { if(e.target.id==='fD' && e.target.value){ sunD = e.target.value; drawCrags(); } });
+/* Sonnenbalken in der Detailansicht */
+async function sunBox(el, g, p, a, pk){
+  const tz = tzOf(g,p), wall = g.t==='B' ? [] : a, nav = pk || p;
+  const links = `<div class="row"><a class="btn sm" href="https://www.google.com/maps/dir/?api=1&destination=${nav.join(',')}" target="_blank" rel="noopener noreferrer">Route ${pk?'zum Parkplatz':'hierher'}</a><a class="btn sm" href="https://condicaster.wtf/" target="_blank" rel="noopener noreferrer">Wetter auf CondiCaster</a></div>`;
+  el.innerHTML = '<div class="hint">Berechne Sonne …</div>' + links;
+  let t = terr.get(tkey(p)); if(!t) try { t = await terrainAt(p); terr.set(tkey(p),t); dbPut('kv','terr',[...terr].slice(-3000)).catch(()=>{}); } catch(e){ el.innerHTML = '<div class="hint">Für die Sonnenberechnung wird einmal Internet gebraucht.</div>' + links; return; }
+  const draw = () => { const w = sunWin(p,t,wall,sunD,tz), pc = m => ((Math.min(1320,Math.max(300,m))-300)/10.2).toFixed(1), today = sunD===isoToday(), now = (Date.now()-dayStart(sunD,tz))/6e4, dt = new Date(sunD+'T12:00:00').toLocaleDateString('de-DE',{day:'numeric',month:'long'});
+    el.innerHTML = `<div class="sunh"><b>${today?'Heute':dt}: ${w.length ? 'Sonne '+w.map(x => hm(x[0])+'–'+hm(x[1])).join(', ') : 'keine direkte Sonne'}</b><input type="date" value="${sunD}" aria-label="Datum"></div>
+      <div class="bar2" role="img" aria-label="Sonnenzeiten zwischen 5 und 22 Uhr">${w.map(x => `<i style="left:${pc(x[0])}%;width:${(pc(x[1])-pc(x[0])).toFixed(1)}%"></i>`).join('')}${today && now>300 && now<1320 ? `<u style="left:${pc(now)}%"></u>` : ''}</div><div class="ticks"><span>6</span><span>9</span><span>12</span><span>15</span><span>18</span><span>21</span></div>
+      <div class="hint">${t.e} m ü. M.${wall.length ? '' : t.sl>=12 ? ` · Hang nach ${DE[DIR[Math.round(t.as/45)%8]]}` : ''} · berechnet aus ${wall.length?'Wandausrichtung und ':''}Gelände, ohne Bäume und Wolken</div>${links}`;
+    el.querySelector('input').onchange = e => { if(e.target.value){ sunD = e.target.value; draw(); } }; };
+  draw();
+}
 function render(fit){
   visible = DATA.filter(matches);
   map.removeLayer(cluster); cluster = mkCluster(); map.addLayer(cluster); cragLayer.clearLayers();
@@ -254,15 +352,34 @@ function render(fit){
   visible.forEach(g => {
     const pts = (!g.k.length || g.ueb) ? g.p : g.p.slice(0,1);
     pts.forEach((pt,i) => { const m = L.marker(pt, {icon:icon(g,i>0), title:g.n}); m.on('click', () => openDetail(g)); ms.push(m); });
-    g.k.forEach((k,i) => { const c = L.circleMarker(k.p, {radius:k.sub?4:6, color:'#fff', weight:1.5, fillColor:COL[g.t], fillOpacity:.95});
-      c.bindTooltip(k.n, {className:'cl', direction:'top', offset:[0,-4]}); c.on('click', () => openDetail(g,false,i)); cragLayer.addLayer(c); });
   });
-  cluster.addLayers(ms); toggleCrags(); renderList();
+  cluster.addLayers(ms); drawCrags(); renderList();
   if(fit && visible.length){ const pts = visible.flatMap(g => g.k.length ? g.k.map(k=>k.p) : g.p);
     map.fitBounds(L.latLngBounds(pts), {padding:[40,40], maxZoom:11}); }
 }
-function toggleCrags(){ const on = map.getZoom() >= 9; if(on && !map.hasLayer(cragLayer)) map.addLayer(cragLayer); if(!on && map.hasLayer(cragLayer)) map.removeLayer(cragLayer); }
-map.on('zoomend', toggleCrags);
+const cragCanvas = L.canvas({padding:.3});
+/* Klettergärten im sichtbaren Ausschnitt. Gleiche Koordinate = ein Punkt mit mehreren Namen. */
+function drawCrags(){
+  cragLayer.clearLayers();
+  if(map.getZoom() < 9){ if(!map.hasLayer(cluster)) map.addLayer(cluster); if(map.hasLayer(cragLayer)) map.removeLayer(cragLayer); sunNote(); return; }
+  if(!map.hasLayer(cragLayer)) map.addLayer(cragLayer);
+  const bb = map.getBounds().pad(.05), pos = new Map(), need = [];
+  const hideG = !!sunMode; if(hideG && map.hasLayer(cluster)) map.removeLayer(cluster); if(!hideG && !map.hasLayer(cluster)) map.addLayer(cluster);
+  // Bouldergebiete zählen mit ihrem Hauptpunkt mit, sobald nach Sonne gefiltert wird
+  visible.forEach(g => (sunMode && g.t==='B' && !g.ueb ? [...g.k, {n:g.n, p:g.p[0], a:g.a, q:'', main:true}] : g.k).forEach((k,i) => {
+    if(!bb.contains(k.p)) return;
+    if((sunMode || (dirOn.size && !k.a.length)) && !terr.has(tkey(k.p))) { if(!terrFail.has(tkey(k.p))) need.push(k.p); return; }
+    if(!kDir(k) || !kSun(g,k)) return;
+    const key = g.t+k.p.join(); if(!pos.has(key)) pos.set(key, []); pos.get(key).push({g,k,i}); }));
+  pos.forEach(L_ => { const {g,k,i} = L_[0], rough = k.q==='ort' || k.q==='ref';
+    const c = L.circleMarker(k.p, {renderer:cragCanvas, radius:k.sub?4:6, color:rough?COL[g.t]:'#fff', weight:rough?2:1.5, fillColor:rough?'#fff':COL[g.t], fillOpacity:.95});
+    const names = [...new Set(L_.map(x => x.k.n + (x.k.a.length ? ' · '+aTxt(x.k.a) : '')))];
+    c.bindTooltip(names.slice(0,4).map(esc).join('<br>') + (names.length>4 ? `<br>+ ${names.length-4} weitere` : '') + (rough ? '<br><i>ungefähre Lage</i>' : k.q==='park' ? '<br><i>Parkplatz</i>' : ''), {className:'cl', direction:'top', offset:[0,-4]});
+    c.on('click', () => openDetail(g,false,k.main?null:i)); cragLayer.addLayer(c); });
+  sunNote(pos.size);
+  if(need.length) loadTerrain(need);
+}
+map.on('moveend', drawCrags);
 function renderList(){
   const nOff = DATA.filter(g=>g.f.some(isOffline)).length;
   $('#cnt').textContent = DATA.length ? `${visible.length} von ${DATA.length} Führern` : 'Keine Führerliste';
@@ -273,35 +390,36 @@ function renderList(){
   const order = [...Object.keys(LAND).filter(k=>by[k]), ...Object.keys(by).filter(k=>!LAND[k])];
   $('#list').innerHTML = order.map(k => `<div class="grp">${esc(landName(k))} · ${by[k].length}</div>` +
     by[k].sort((a,b)=>a.n.localeCompare(b.n,'de')).map(g => `<button class="it" data-id="${esc(g.id)}"><span class="sw" style="background:${COL[g.t]}"></span>
-      <span class="tx"><div class="nm">${favs.has(g.id)?'★ ':''}${esc(g.n)}</div><div class="rg">${esc(g.r)}${g.y?' · '+esc(g.y):''}${g.k.length?' · '+g.k.length+' Klettergärten':g.s.length?' · '+g.s.length+' Kapitel':''}</div></span>
+      <span class="tx"><div class="nm">${favs.has(g.id)?'★ ':''}${esc(g.n)}</div><div class="rg">${esc(g.r)}${g.y?' · '+esc(g.y):''}${g.k.length?' · '+(dirOn.size ? g.k.filter(kDir).length+' von '+g.k.length+' passend' : g.k.length+' Klettergärten'):g.s.length?' · '+g.s.length+' Kapitel':''}</div></span>
       ${g.f.some(isOffline)?'<span class="bd loc">offline</span>':''}</button>`).join('')).join('');
 }
 function renderChips(){
-  $('#chips').innerHTML = Object.entries(TYP).map(([k,v]) => `<button class="chip ${typeOn.has(k)?'':'off'}" data-t="${k}"><span class="dot" style="background:${COL[k]}"></span>${v}</button>`).join('') +
+  $('#chips').innerHTML = `<button class="chip ${dirOn.size||sunMode?'sel':''}" data-f="asp">☀ Ausrichtung${dirOn.size?': '+aTxt(DIR.filter(d=>dirOn.has(d))):''}${sunMode?(sunMode==='sun'?' · sonnig ':' · schattig ')+hm(sunH*60):''}</button>` + Object.entries(TYP).map(([k,v]) => `<button class="chip ${typeOn.has(k)?'':'off'}" data-t="${k}"><span class="dot" style="background:${COL[k]}"></span>${v}</button>`).join('') +
     `<button class="chip ${onlyFav?'sel':''}" data-f="fav">★ Favoriten</button><button class="chip ${onlyLocal?'sel':''}" data-f="loc">Nur offline</button>`;
 }
 $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
   if(b.dataset.t){ const t=b.dataset.t; typeOn.has(t)?typeOn.delete(t):typeOn.add(t); if(!typeOn.size) typeOn=new Set(Object.keys(TYP)); LS.set('types',[...typeOn]); }
+  if(b.dataset.f==='asp'){ $('#fpanel').hidden = !$('#fpanel').hidden; drawFilter(); return; }
   if(b.dataset.f==='fav') onlyFav=!onlyFav; if(b.dataset.f==='loc') onlyLocal=!onlyLocal;
   renderChips(); render(false); });
-let qT; $('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => render(true), 250); });
+$('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => render(true), 250); });
 
 /* ---------- Detailansicht ---------- */
 let cur = null;
 /* Sektoren und Kapitel aus dem Inhaltsverzeichnis: haben keine Koordinaten, springen aber auf die Seite */
 function secRows(g, q){
   const w = norm(q||'').split(/\s+/).filter(Boolean), multi = new Set(g.s.map(x=>x.fi)).size > 1; let last = null;
-  const hits = g.s.filter(x => { const n = norm(x.n); return w.every(y => n.includes(y)); });
-  if(!hits.length) return '<div class="empty">Kein Kapitel gefunden.</div>';
+  const hits = g.s.filter(x => { const n = norm(x.n); return w.every(y => n.includes(y)) && (w.length || !dirOn.size || dirHit(x.a)); });
+  if(!hits.length) return '<div class="empty">Kein passendes Kapitel.</div>';
   return hits.map(x => { const f = g.f[x.fi]; let h = '';
     if(multi && x.fi!==last){ last = x.fi; h = `<div class="sech">${esc(f ? (f.lbl||f.name) : '')}</div>`; }
-    return h + `<button class="sec" data-view="${x.fi}" data-pg="${x.pg}"><span>${esc(x.n)}</span><small>S. ${x.pg}</small></button>`; }).join('');
+    return h + `<button class="sec" data-view="${x.fi}" data-pg="${x.pg}"><span>${esc(x.n)}${aBadge(x.a)}</span><small>S. ${x.pg}</small></button>`; }).join('');
 }
 const secHtml = g => g.s.length ? `<div id="secBox"><h4>Sektoren und Kapitel (${g.s.length})</h4><p class="hint">Aus dem Inhaltsverzeichnis des Führers, ohne Position auf der Karte.</p><div id="secL"></div></div>` : '';
 const findHtml = g => g.k.length + g.s.length > 8 ? '<input id="secQ" class="secq" type="search" placeholder="In diesem Führer suchen" aria-label="Klettergärten und Kapitel suchen" autocomplete="off">' : '';
 function filterDetail(g, q){
   const w = norm(q||'').split(/\s+/).filter(Boolean), ok = n => { const x = norm(n); return w.every(y => x.includes(y)); };
-  g.k.forEach((k,i) => { const el = $('#crag'+i); if(el) el.hidden = !ok(k.n); });
+  g.k.forEach((k,i) => { const el = $('#crag'+i); if(!el) return; el.hidden = !(ok(k.n) && (w.length || kDir(k))); const nx = el.nextElementSibling; if(nx && nx.classList.contains('sunb')) nx.hidden = el.hidden; });
   const cb = $('#cragBox'); if(cb) cb.hidden = w.length>0 && !g.k.some(k => ok(k.n));
   const sb = $('#secBox'); if(sb){ sb.hidden = w.length>0 && !g.s.some(x => ok(x.n)) && g.k.some(k => ok(k.n)); $('#secL').innerHTML = secRows(g, q); }
 }
@@ -319,28 +437,34 @@ function openDetail(g, fly, ci){
       ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
       ${off ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; }).join('');
   const crags = g.k.length ? `<div id="cragBox"><h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
-      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}</span>
-      <button class="btn sm" data-fly="${i}">Karte</button>
+      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${k.q==='ort'||k.q==='ref'?' <small>· ungefähre Lage</small>':k.q==='park'?' <small>· Parkplatz</small>':''}${aBadge(k.a)}</span>
+      <button class="btn sm" data-sun="${i}" aria-label="Sonne und Route für ${esc(k.n)}">☀</button><button class="btn sm" data-fly="${i}">Karte</button>
       ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') + '</div>' : '';
   $('#dBody').innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px">
       <button class="star ${favs.has(g.id)?'on':''}" id="dStar" aria-label="Favorit">★</button><h3>${esc(g.n)}</h3></div>
     <div class="meta">${esc(g.r)} · ${esc(landName(g.c))}${g.y?' · Ausgabe '+esc(g.y):''}</div>
     <div class="tags"><span class="tag t" style="background:${COL[g.t]}">${TYP[g.t]}</span>${g.ueb?'<span class="tag">überregional</span>':''}
       ${g.k.length?'<span class="tag">Klettergärten mit Koordinaten aus dem PDF</span>':`<span class="tag">${esc(SRC[g.src]||'')}</span>`}</div>
-    ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${files}${findHtml(g)}${crags}${secHtml(g)}`;
+    ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${g.a.length||g.sun?`<div class="note">${g.a.length?aBadge(g.a, g.aq==='hang')+' ':''}${esc(g.sun)}</div>`:''}${!g.ueb&&(g.t==='B'||!g.k.length)?'<div class="sunb" id="gSun"></div>':''}${files}${findHtml(g)}${crags}${secHtml(g)}`;
   const si = $('#secQ'); if(si){ const own = norm(g.n+' '+g.r), w = norm($('#q').value).split(/\s+/).filter(x => x && !own.includes(x));
     if(ci==null && w.length && [...g.k,...g.s].some(x => w.every(y => norm(x.n).includes(y)))) si.value = w.join(' ');
     si.oninput = () => filterDetail(g, si.value); }
   filterDetail(g, si ? si.value : '');
   $('#detail').classList.add('open');
+  if($('#gSun')) sunBox($('#gSun'), g, g.p[0], g.a, g.pk);
+  if(ci != null) openSun(ci);
   if(ci != null) setTimeout(() => $('#crag'+ci)?.scrollIntoView({block:'center'}), 300);
 }
+function openSun(i, toggle){ const row = $('#crag'+i); if(!row) return; const nx = row.nextElementSibling;
+  if(nx && nx.classList.contains('sunb')){ if(toggle) nx.remove(); return; }
+  const d = document.createElement('div'); d.className = 'sunb'; row.after(d); sunBox(d, cur, cur.k[i].p, cur.k[i].a, cur.k[i].pk); }
 $('#dClose').onclick = () => $('#detail').classList.remove('open');
 map.on('click', () => $('#detail').classList.remove('open'));
 $('#list').addEventListener('click', e => { const it = e.target.closest('.it'); if(it){ openDetail(byId(it.dataset.id), true); setSheet('min'); } });
 $('#dBody').addEventListener('click', async e => {
   if(e.target.id==='dStar'){ favs.has(cur.id)?favs.delete(cur.id):favs.add(cur.id); LS.set('favs',[...favs]); render(false); openDetail(cur); return; }
   const fl = e.target.closest('[data-fly]'); if(fl){ map.setView(cur.k[+fl.dataset.fly].p, 14); return; }
+  const su = e.target.closest('[data-sun]'); if(su){ openSun(+su.dataset.sun, true); return; }
   const v = e.target.closest('[data-view]'); if(v){ openViewer(cur, +v.dataset.view, +v.dataset.pg); return; }
   const sv = e.target.closest('[data-save]'); if(sv){ await saveOffline(cur.f[+sv.dataset.save]); openDetail(cur); return; }
   const d = e.target.closest('[data-del]'); if(d){ await dbDel('pdf', d.dataset.del); await refreshOffline(); openDetail(cur); toast('Offline-Kopie entfernt'); }
@@ -522,6 +646,7 @@ $('#btnLoc').onclick = () => {
   renderChips();
   await openDb();
   const saved = await dbGet('kv','index'); if(saved){ try { setIndex(saved); } catch(e){} }
+  const te = await dbGet('kv','terr'); if(Array.isArray(te)) te.forEach(([k,v]) => terr.set(k,v)); terrSaved = terr.size;
   const gl = await dbGet('kv','gdList'); if(gl && gl.files){ gdMap = new Map(gl.files); gdIndexId = gl.idx || null; }
   loadGis();
   const h = await dbGet('kv','dir'); if(h && h.queryPermission){ dir = h; try { dirOk = (await h.queryPermission({mode:'read'}))==='granted'; } catch(e){} if(dirOk) await loadIndexFromDir(); }

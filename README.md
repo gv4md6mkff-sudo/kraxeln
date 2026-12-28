@@ -19,6 +19,7 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 - Die einzige Verbindung nach außen sind die Kartenkacheln von OpenStreetMap. Deren Nutzungsregeln verlangen, dass der Browser mitschickt, von welcher Website die Anfrage kommt. Gesendet wird nur die Domain (z. B. `https://deinname.github.io`), weder der Pfad noch Daten.
 - Die Karte funktioniert deshalb nur, wenn die App über `https://` aufgerufen wird (GitHub Pages). Öffnest du `index.html` direkt als Datei, sperrt OpenStreetMap die Kacheln. Dann erscheint nur die eingebaute Grundkarte.
 - Eine Content-Security-Policy in `index.html` blockiert alle anderen Verbindungen.
+- Für Sonne und Schatten lädt die App Höhendaten (AWS Terrain Tiles). Dabei geht nur die Kachelnummer raus, also ein etwa 27 km großes Kartenfeld. Die Berechnung läuft auf deinem Gerät. Einmal geladene Felder bleiben offline verfügbar.
 - `.gitignore` verhindert, dass PDFs, ZIPs oder `topos-index*.json` aus Versehen hochgeladen werden.
 
 ## Benutzung
@@ -31,6 +32,14 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 **Am iPhone oder Android:** Tippe auf das Ordner-Symbol und lade einmal die `topos-index.json` über „Index laden“. Danach holst du einzelne Topos über „Topos (PDF) …“ aus der Dateien-App. Sie sind dann offline verfügbar. Füge die App mit „Teilen“ → „Zum Home-Bildschirm“ hinzu und tippe auf „Speicher dauerhaft machen“. Sonst kann Safari die Offline-Topos nach einigen Tagen löschen.
 
 **Ohne Netz:** Die App selbst, die Offline-Topos und die Kartenausschnitte, die du schon angesehen hast, funktionieren weiter. Darunter liegt immer eine einfache Grundkarte mit Ländern und Grenzen.
+
+## Ausrichtung und Sonne
+
+Tippe oben auf „☀ Ausrichtung“. Du kannst nach Himmelsrichtungen filtern („Südseitig“, „Nordseitig“ oder einzeln) und nach Sonne oder Schatten zu einer Uhrzeit. Der Sonnenfilter arbeitet ab Zoomstufe 9 im sichtbaren Ausschnitt.
+
+Die Ausrichtung stammt aus den Führern (`a` im Index, z. B. `"S SW"`). Fehlt sie, zählt die Hangrichtung aus dem Höhenmodell. Sonnenzeiten berücksichtigen den Schatten der Berge bis 22 km Entfernung, aber keine Bäume, Wolken oder Nachbarblöcke. Bei Bouldergebieten zählt nur das Gelände.
+
+Hohle Punkte auf der Karte haben eine ungefähre Lage (`q`: `ort` = Ortsmitte, `ref` = gleicher Name in einem anderen Führer). `park` ist der Parkplatz, `pk` der Parkplatz zu einer Wand.
 
 ## Google Drive einrichten (einmalig, kostenlos)
 
@@ -64,4 +73,4 @@ Das Skript trägt die aktuellen Pfade ein und listet PDFs ohne Eintrag auf. Es s
 
 ## Lizenzen
 
-Leaflet (BSD-2), Leaflet.markercluster (MIT), PDF.js (Apache-2.0), Grundkarte: Natural Earth (gemeinfrei) über world-atlas (ISC). Karte © OpenStreetMap-Mitwirkende. Die Lizenztexte liegen in `vendor/`.
+Leaflet (BSD-2), Leaflet.markercluster (MIT), PDF.js (Apache-2.0), Grundkarte: Natural Earth (gemeinfrei) über world-atlas (ISC). Karte © OpenStreetMap-Mitwirkende. Höhendaten: AWS Terrain Tiles / Mapzen (u. a. SRTM, EU-DEM © Europäische Union, Copernicus). Die Lizenztexte liegen in `vendor/`.
