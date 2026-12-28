@@ -2,8 +2,8 @@
  *
  * Datenschutz: Diese Datei enthält keine Daten. Die Führerliste (topos-index.json)
  * und die PDFs kommen aus deinem eigenen Ordner oder werden auf deinem Gerät
- * gespeichert (IndexedDB). Die Seite sendet nichts an einen Server; einzige
- * Verbindung nach außen sind die Kartenkacheln von OpenStreetMap.
+ * gespeichert (IndexedDB). Die App hat keinen eigenen Server. Nach außen
+ * gehen nur Kartenkacheln, Höhenkacheln, Google Drive und – erst auf Tippen – die Routensuche.
  */
 'use strict';
 {
@@ -57,14 +57,15 @@ const fkey = f => norm(f.path || f.name);
 const DIR = ['N','NE','E','SE','S','SW','W','NW'], DE = {N:'N',NE:'NO',E:'O',SE:'SO',S:'S',SW:'SW',W:'W',NW:'NW'};
 const asp = a => (Array.isArray(a) ? a : String(a||'').split(/[\s,;/]+/)).filter(x => DIR.includes(x));
 function setIndex(json){
+  const l0 = Array.isArray(json) ? json : (json && json.guides); if(Array.isArray(l0)){ RAW = json; json = mergeAdds(json); }
   const list = Array.isArray(json) ? json : (json && json.guides);
   if(!Array.isArray(list)) throw new Error('Das ist keine gültige topos-index.json');
   DATA = list.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
     src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
     f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||'', alt:(Array.isArray(f.alt)?f.alt:[]).map(String)})),
-    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null})),
-    a:asp(g.a), aq:g.aq||'', sun:g.sun||'', pk:Array.isArray(g.pk)?g.pk:null,
-    s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0, a:asp(x.a)}))
+    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null})),
+    gs:g.gs||'F', gq:g.gq||'', gr:parseGr(g.gr,g.gs), cc:g.cc&&ccPath('condicaster.wtf/'+g.cc)||'', a:asp(g.a), aq:g.aq||'', sun:g.sun||'', pk:Array.isArray(g.pk)?g.pk:null,
+    s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0, a:asp(x.a), gr:parseGr(x.gr,g.gs), gm:x.gm||0}))
   })).filter(g => g.p.length || g.k.length);
   ALLFILES = new Map(); BYNAME = new Map();
   DATA.forEach(g => g.f.forEach(f => { ALLFILES.set(fkey(f), {g,f}); [f.name,...f.alt].forEach(x => { const n=norm(x); BYNAME.set(n, [...(BYNAME.get(n)||[]), f]); }); }));
@@ -128,7 +129,7 @@ $('#btnDirRe').onclick = reGrant;
  * Ordner-Links, API-Schlüssel und Client-ID stehen NICHT im Code. Du trägst sie in der App ein,
  * sie bleiben nur auf diesem Gerät (localStorage). Abrufe gehen direkt vom Browser zu Google. */
 let GD = Object.assign({links:'', key:'', client:''}, LS.get('gd', {}));
-let gdToken = null, gdTokenExp = 0, gdMap = new Map(), gdIndexId = null;
+let gdToken = null, gdTokenExp = 0, gdMap = new Map(), gdIndexId = null, gdIndexT = '';
 const GAPI = 'https://www.googleapis.com/drive/v3/', FOLDER = 'application/vnd.google-apps.folder';
 const folderId = s => { const t = String(s).trim(); const m = t.match(/folders\/([\w-]{10,})/) || t.match(/[?&]id=([\w-]{10,})/) || t.match(/^([\w-]{20,})$/); return m ? m[1] : null; };
 const gdTokenOk = () => !!gdToken && Date.now() < gdTokenExp;
@@ -145,11 +146,11 @@ async function gdList(id, prefix, out, depth){
   let pageToken = '';
   do {
     const j = await (await gdFetch('files', {q:`'${id}' in parents and trashed=false`, pageSize:'1000', includeItemsFromAllDrives:'true',
-      fields:'nextPageToken,files(id,name,mimeType,size,shortcutDetails)', ...(pageToken ? {pageToken} : {})})).json();
+      fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)', ...(pageToken ? {pageToken} : {})})).json();
     for(const f of j.files || []){
       const sc = f.shortcutDetails, mt = sc ? sc.targetMimeType : f.mimeType, fid = sc ? sc.targetId : f.id;
       if(mt===FOLDER){ if(depth < 6) await gdList(fid, prefix + f.name + '/', out, depth+1); }
-      else if(f.name===INDEX_NAME){ if(!gdIndexId) gdIndexId = fid; }
+      else if(f.name===INDEX_NAME){ if(!gdIndexId || (f.modifiedTime||'') > gdIndexT){ gdIndexId = fid; gdIndexT = f.modifiedTime||''; } }   // liegt die Liste mehrfach im Ordner, zählt die neueste
       else if(/\.pdf$/i.test(f.name) || mt==='application/pdf'){ const n = norm(f.name); out.set(n, [...(out.get(n)||[]), {id:fid, size:+f.size||0, path:prefix+f.name}]); }
     }
     pageToken = j.nextPageToken || '';
@@ -159,7 +160,7 @@ async function gdScan(){
   const ids = GD.links.split(/\s+/).map(folderId).filter(Boolean);
   if(!ids.length) throw new Error('Bitte mindestens einen Ordner-Link eintragen.');
   if(!gdAuthOk()) throw new Error('Bitte einen API-Schlüssel eintragen oder mit Google anmelden.');
-  const out = new Map(); gdIndexId = null;
+  const out = new Map(); gdIndexId = null; gdIndexT = '';
   for(const id of ids) await gdList(id, '', out, 0);
   gdMap = out; await dbPut('kv', 'gdList', {files:[...out], idx:gdIndexId}).catch(()=>{});
   if(gdIndexId){ try { const json = await (await gdFetch('files/'+gdIndexId, {alt:'media'})).json(); setIndex(json); await dbPut('kv','index',json); } catch(e){} }
@@ -188,7 +189,7 @@ $('#gdSave').onclick = async () => {
   $('#gdStat').textContent = 'Lese Google Drive ein …';
   try { const m = await gdScan(); let n = 0; m.forEach(v => n += v.length); toast(`${n} PDFs in Google Drive gefunden`); }
   catch(e){ toast(e.message); }
-  updGdStat(); updDirStat(); render(false);
+  updGdStat(); updDirStat(); updNew(); render(false);
 };
 $('#gdSignIn').onclick = async () => { GD.client = $('#gdClient').value.trim(); LS.set('gd', GD);
   try { await gdSignIn(); toast('Mit Google angemeldet'); if(GD.links) { await gdScan(); render(false); } } catch(e){ toast(e.message); } updGdStat(); };
@@ -229,7 +230,7 @@ fetch('vendor/basemap/ne50m.json').then(r=>r.json()).then(g => {
   L.geoJSON(g.borders, {pane:'base', renderer:baseRenderer, style:{color:'#9d9584',weight:.8,dashArray:'3 3',fill:false}, interactive:false}).addTo(map);
 }).catch(()=>{});
 const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18,
-  attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Höhen: AWS Terrain Tiles'}).addTo(map);
+  attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Höhen: AWS Terrain Tiles · Route: <a href="https://project-osrm.org" target="_blank" rel="noopener">OSRM</a>'}).addTo(map);
 const mkCluster = () => L.markerClusterGroup({showCoverageOnHover:false, maxClusterRadius:42});
 let cluster = mkCluster(); map.addLayer(cluster);
 const cragLayer = L.layerGroup();
@@ -247,7 +248,7 @@ function matches(g){
   if(!typeOn.has(g.t)) return false;
   if(onlyLocal && !g.f.some(isOffline)) return false;
   if(onlyFav && !favs.has(g.id)) return false;
-  if(dirOn.size && !dirHit(g.a) && !g.k.some(k => kDir(k)) && !g.s.some(x => dirHit(x.a))) return false;
+  if((dirOn.size || grMin) && !((!dirOn.size || dirHit(g.a)) && (!grMin || ((g.t==='B' || !g.k.length) && kGr(g)))) && !g.k.some(kOk) && !g.s.some(x => (!dirOn.size || dirHit(x.a)) && kGr(x))) return false;
   const q = norm($('#q').value); return !q || q.split(/\s+/).every(w => hay(g).includes(w));
 }
 let visible = [], qT = 0;
@@ -315,7 +316,135 @@ async function loadTerrain(list){
   terrBusy = false; if(terr.size > terrSaved){ terrSaved = terr.size; dbPut('kv','terr',[...terr].slice(-3000)).catch(()=>{}); }
   drawCrags();
 }
-function sunNote(n){ const e = $('#fNote'); if(!e || $('#fpanel').hidden) return;
+/* ---------- Schwierigkeiten: Anzahl Routen je Grad, aus den Topos gezählt ---------- */
+const SC = ['3','4a','4b','4c','5a','5b','5c','6a','6a+','6b','6b+','6c','6c+','7a','7a+','7b','7b+','7c','7c+','8a','8a+','8b','8b+','8c','8c+','9a','9a+','9b'];
+const UI = {'4a':'4','5a':'5','5c':'6-','6a':'6+','6b':'7-','6b+':'7','6c':'7+','6c+':'8-','7a':'8','7b':'8+','7b+':'9-','7c':'9','8a':'9+','8a+':'10-','8b':'10','8b+':'10+','8c+':'11-','9a':'11'};
+const U2F = {'3':'3','4':'4a','5':'5a','6-':'5c','6':'5c','6+':'6a','7-':'6b','7':'6b+','7+':'6c','8-':'6c+','8':'7a','8+':'7b','9-':'7b+','9':'7c','9+':'8a','10-':'8a+','10':'8b','10+':'8b+','11-':'8c+','11':'9a','11+':'9a+'};
+const Y2F = {9:'5c','10a':'6a','10b':'6a+','10c':'6b','10d':'6b+','11a':'6c','11b':'6c','11c':'6c+','11d':'7a','12a':'7a+','12b':'7b','12c':'7b+','12d':'7c','13a':'7c+','13b':'8a','13c':'8a+','13d':'8b','14a':'8b+','14b':'8c','14c':'8c+','14d':'9a','15a':'9a+'};
+const V2F = ['4c','5c','6a','6a+','6b+','6c+','7a','7a+','7b+','7c','7c+','8a','8a+','8b','8b+','8c','8c+','9a'];
+/* alles auf eine gemeinsame Skala, nur für den Filter. Angezeigt wird immer der Grad aus dem Führer. */
+function gIdx(g, sy){ let f = g;
+  if(sy==='U') f = U2F[g] || U2F[g.replace(/[+-]/,'')] || '3';
+  else if(sy==='Y'){ const m = g.match(/5\.(\d+)([abcd]?)([+-]?)/), n = m ? +m[1] : 0; f = n<6 ? '3' : n<8 ? '4b' : n===8 ? '5a' : n===9 ? '5c' : Y2F[n+(m[2]||(m[3]==='-'?'a':m[3]==='+'?'d':'b'))] || '9a'; }
+  else if(sy==='V') f = V2F[+g.slice(1)] || '9a';
+  else if(/^[2-9][+-]?$/.test(g)){ const n = +g[0]; f = n<4 ? '3' : n+({'-':'a','':'b','+':'c'}[g[1]||'']); }
+  else if(/^3/.test(g)) f = '3'; else if(/^[45][abc]\+$/.test(g)) f = g.slice(0,2);
+  const i = SC.indexOf(f); return i<0 ? SC.length-1 : i; }
+const parseGr = (s, sy) => s ? String(s).split(',').map(x => { const [g,n] = x.split(':'); return {g, n:+n||0, i:gIdx(g,sy)}; }).filter(x => x.n>0) : [];
+let grLo = 0, grHi = SC.length-1, grMin = 0;       // grMin 0 = Filter aus
+const grSum = (gr, lo=0, hi=99) => gr.reduce((a,x) => a + (x.i>=lo && x.i<=hi ? x.n : 0), 0);
+const kGr = o => !grMin || grSum(o.gr, grLo, grHi) >= grMin;
+const kOk = k => kDir(k) && kGr(k);
+const grRange = () => grLo===grHi ? SC[grLo] : `${SC[grLo]}–${SC[grHi]}`;
+const nR = (n, g) => `${n} ${g.t==='B' ? (n===1?'Problem':'Probleme') : (n===1?'Route':'Routen')}`;
+function grBadge(o, g, i){ if(!o.gr.length) return ''; const n = grSum(o.gr), a = o.gr[0].g, b = o.gr[o.gr.length-1].g;
+  return `<button class="gb" data-gr="${i}" aria-label="Verteilung der Schwierigkeiten zeigen"><b>${g.gq?'ca. ':''}${nR(n,g)}</b> ${esc(a)}–${esc(b)}${grMin?` · <b>${grSum(o.gr,grLo,grHi)}× ${grRange()}</b>`:''}</button>`; }
+function grBox(o, g){
+  const sy = g.gs, grp = new Map(), kf = x => sy==='F' ? x.replace(/[+-]$/,'') : sy==='U' ? x.replace(/[+-]$/,'') : sy==='Y' ? x.replace(/[abcd+-]+$/,'') : x;
+  o.gr.forEach(x => { const k = kf(x.g), e = grp.get(k) || {n:0, plus:0, hit:false}; e.n += x.n; if(/\+$/.test(x.g)) e.plus += x.n; if(grMin && x.i>=grLo && x.i<=grHi) e.hit = true; grp.set(k,e); });
+  const mx = Math.max(...[...grp.values()].map(e => e.n));
+  return `<div class="gh" role="img" aria-label="Routen je Grad: ${esc(o.gr.map(x => x.g+': '+x.n).join(', '))}">${[...grp].map(([k,e]) => `<div class="gc${e.hit?' hit':''}"><em>${e.n}</em><i style="height:${Math.max(3,Math.round(e.n/mx*64))}px"><u style="height:${Math.round(e.plus/e.n*100)}%"></u></i><span>${esc(k)}</span></div>`).join('')}</div>
+    <div class="gl">${o.gr.map(x => `<span${grMin&&x.i>=grLo&&x.i<=grHi?' class="hit"':''}><b>${esc(x.g)}</b> ${x.n}×</span>`).join('')}</div>
+    <div class="hint">${[...grp.values()].some(e => e.plus) ? 'Heller Teil: „+“-Grade. ' : ''}Automatisch aus dem Topo gezählt${g.gq?', Scan: einzelne Grade können fehlen':''}${o.gm?`. Gilt für ${o.gm} Gebiete auf derselben Seite`:''}${g.t==='A'||g.t==='M'?'. Mehrseillängen zählen mit dem schwersten Grad':''}.</div>`; }
+function drawGrade(){
+  const opt = v => SC.map((s,i) => `<option value="${i}" ${i===v?'selected':''}>${s}${UI[s]?` (${UI[s]})`:''}</option>`).join('');
+  $('#fpanel').innerHTML = `<div class="fr"><b>Schwierigkeit</b><button class="lnk" data-g0>Filter aus</button></div>
+    <div class="fr gr3"><label>von<select id="gLo">${opt(grLo)}</select></label><label>bis<select id="gHi">${opt(grHi)}</select></label>
+    <label>mindestens<select id="gMin">${[1,3,5,10,20,40].map(n => `<option ${n===(grMin||1)?'selected':''}>${n}</option>`).join('')}</select></label></div>
+    <div class="hint" id="fNote" role="status"></div>`; grNote(); }
+function grNote(){ const e = $('#fNote'); if(!e) return; let n = 0, m = 0; if(grMin) DATA.forEach(g => { if(typeOn.has(g.t) && !g.ueb) g.k.forEach(k => { if(kOk(k)){ n++; m += grSum(k.gr,grLo,grHi); } }); });
+  e.textContent = grMin ? `${n} Klettergärten mit mindestens ${grMin}× ${grRange()}, zusammen ${m}` : 'Wähle Grade, z. B. von 7a bis 7a. In Klammern der ungefähre UIAA-Grad.'; }
+
+/* ---------- Entlang der Route ----------
+ * Erst beim Tippen auf „Suchen“ gehen Start- und Zielkoordinate an OSRM (Fahrzeit). Orte kommen aus der eigenen Liste;
+ * nur was dort fehlt (Adressen), fragt die App bei Nominatim an. An OSRM gehen dazu nackte Koordinaten der Gebiete nahe der Strecke. Keine Namen, keine Führerdaten, kein automatischer Abruf. */
+let RT = null, rtMax = LS.get('rtMax', 30), rtSort = 'det', rtBusy = false, rtMsg = '', rtLoc = null;
+const rtF = Object.assign({a:'', b:''}, LS.get('rt', {}));
+const routeLayer = L.layerGroup().addTo(map), RCOL = '#c2187a';
+const dur = m => m<60 ? `${Math.round(m)} min` : `${Math.floor(Math.round(m)/60)}:${String(Math.round(m)%60).padStart(2,'0')} h`;
+let lastGeo = 0, PLACES = null, plJob = null;
+const fold = t => String(t).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ß/g,'ss').replace(/[^a-z0-9]/g,'');
+/* eigene Ortsliste (GeoNames), damit Vorschläge und Städte ohne Anfrage nach außen funktionieren */
+const loadPlaces = () => PLACES ? Promise.resolve() : plJob = plJob || fetch('vendor/places.json').then(r => r.json()).then(j => { PLACES = j.map(x => ({n:x[0], c:x[1], p:[x[2],x[3]], f:[x[0],...(x[5]||[])].map(a => [fold(a),a])})); }).catch(() => { plJob = null; });
+const plName = (x,a) => `${a}, ${landName(x.c)}`;
+function placeFind(q){ const [a,b] = q.split(/,(.*)/), k = fold(a), l = fold(b||''); if(!PLACES || k.length<2) return null;
+  for(const x of PLACES){ if(l && fold(landName(x.c))!==l && fold(x.c)!==l) continue; const h = x.f.find(f => f[0]===k); if(h) return {p:x.p, n:plName(x,h[1])}; } return null; }
+function placeSuggest(q){ const k = fold(q.split(',')[0]), o = []; if(!PLACES || k.length<2) return o;
+  for(const x of PLACES){ const h = x.f.find(f => f[0].startsWith(k)); if(h){ o.push(plName(x,h[1])); if(o.length>=7) break; } } return o; }
+async function geocode(q){
+  const co = q.match(/^\s*(-?\d{1,2}[.]\d+)\s*[,; ]\s*(-?\d{1,3}[.]\d+)\s*$/); if(co) return {p:[+co[1],+co[2]], n:q.trim()};
+  await loadPlaces(); const hit = placeFind(q); if(hit) return hit;
+  const c = LS.get('geo', {}), k = norm(q); if(c[k]) return c[k];
+  const wait = lastGeo + 1100 - Date.now(); if(wait > 0) await new Promise(r => setTimeout(r, wait)); lastGeo = Date.now();   // höchstens 1 Anfrage pro Sekunde
+  const no = `„${q}“ ist nicht in der Ortsliste und die Adresssuche antwortet gerade nicht. Nimm den nächsten größeren Ort.`; let r;
+  try { r = await fetch('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({q, format:'jsonv2', limit:'1', 'accept-language':'de'})); } catch(e){ throw new Error(no); }
+  if(!r.ok) throw new Error(no); const j = await r.json(); if(!j.length) throw new Error(`„${q}“ wurde nicht gefunden.`);
+  const o = {p:[+j[0].lat,+j[0].lon], n:[j[0].name || q, j[0].display_name.split(', ').pop()].filter((x,i,a) => x && a.indexOf(x)===i).join(', ')}; c[k] = o; const ks = Object.keys(c); if(ks.length>60) delete c[ks[0]]; LS.set('geo', c); return o; }
+async function osrm(path, q){ let r; try { r = await fetch('https://router.project-osrm.org/' + path + '?' + q); } catch(e){ throw new Error('Der Routendienst ist nicht erreichbar. Bist du online?'); }
+  const j = await r.json().catch(() => ({})); if(j.code==='NoRoute') throw new Error('Keine Autoroute zwischen Start und Ziel gefunden.'); if(j.code!=='Ok') throw new Error('Der Routendienst antwortet gerade nicht. Bitte später nochmal versuchen.'); return j; }
+const xy = p => p[1].toFixed(5)+','+p[0].toFixed(5);
+/* Abstand in km und Anteil der Strecke für den nächsten Punkt auf der Linie */
+function nearLine(p, ln){ const kx = 111.32*Math.cos(p[0]*RAD), ky = 110.57; let best = 1e9, at = 0;
+  for(let i=1;i<ln.length;i++){ const ax = (ln[i-1][0]-p[1])*kx, ay = (ln[i-1][1]-p[0])*ky, dx = (ln[i][0]-ln[i-1][0])*kx, dy = (ln[i][1]-ln[i-1][1])*ky, l = dx*dx+dy*dy, t = l ? Math.max(0,Math.min(1,-(ax*dx+ay*dy)/l)) : 0, d = Math.hypot(ax+t*dx, ay+t*dy); if(d<best){ best = d; at = i-1+t; } }
+  return [best, at/(ln.length-1)]; }
+const kmD = (a,b) => Math.hypot((a[0]-b[0])*110.57, (a[1]-b[1])*111.32*Math.cos(a[0]*RAD));
+function rtCand(ln){   // Gebiete nahe der Strecke, passend zu den eingestellten Filtern; nahe Nachbarn zusammengefasst
+  const R = Math.max(4, rtMax*.6), la = ln.map(x => x[1]), lo = ln.map(x => x[0]), b = [Math.min(...la)-R/110, Math.max(...la)+R/110, Math.min(...lo)-R/60, Math.max(...lo)+R/60], out = [];
+  const old = favs.size && onlyFav; DATA.forEach(g => { if(!typeOn.has(g.t) || (old && !favs.has(g.id)) || (onlyLocal && !g.f.some(isOffline))) return;
+    const L_ = g.k.filter(kOk).map(k => ({g, k, i:g.k.indexOf(k), p:k.p, r:k.pk||k.p}));
+    if(!g.k.length && !g.ueb && (!dirOn.size || dirHit(g.a)) && kGr(g)) L_.push({g, k:null, i:null, p:g.p[0], r:g.pk||g.p[0]});
+    L_.forEach(x => { if(x.p[0]<b[0]||x.p[0]>b[1]||x.p[1]<b[2]||x.p[1]>b[3]) return; const [d,at] = nearLine(x.r, ln); if(d<=R) out.push(Object.assign(x,{d,at})); }); });
+  const w = x => (x.k ? grSum(x.k.gr) : grSum(x.g.gr)) + (x.g.ueb ? 0 : 1000) + (x.k && (x.k.q==='ort'||x.k.q==='ref') ? 0 : 500), gs = [];
+  out.sort((x,y) => w(y)-w(x)).forEach(x => { const nm = norm(x.k ? x.k.n : x.g.n), h = gs.find(s => { const d = kmD(s.m.p, x.p); return d < 1.6 || (d < 6 && norm(s.m.k ? s.m.k.n : s.m.g.n)===nm); }); h ? h.o.push(x) : gs.push({m:x, o:[]}); });
+  return gs.sort((x,y) => x.m.d-y.m.d); }
+async function rtSearch(){
+  if(rtBusy) return; const a = $('#rtA').value.trim(), b = $('#rtB').value.trim(); if((!a && !rtLoc) || !b){ rtMsg = 'Bitte Start und Ziel eintragen.'; drawRoute(); return; }
+  rtF.a = a; rtF.b = b; LS.set('rt', {a:a==='Mein Standort'?'':a, b}); LS.set('rtMax', rtMax); rtBusy = true; rtMsg = 'Suche Route …'; drawRoute();
+  try {
+    const A = a==='Mein Standort' && rtLoc ? {p:rtLoc, n:a} : await geocode(a), B = await geocode(b);
+    const j = await osrm(`route/v1/driving/${xy(A.p)};${xy(B.p)}`, 'overview=simplified&geometries=geojson'), ln = j.routes[0].geometry.coordinates;
+    if(ln.length<2) throw new Error('Start und Ziel sind derselbe Ort.');
+    const all = rtCand(ln), c = all.slice(0,97); rtMsg = `Berechne Umwege für ${c.length} Gebiete …`; drawRoute();
+    let hits = [], base = j.routes[0].duration;
+    if(c.length){ const co = [A.p,B.p,...c.map(x => x.m.r)].map(xy).join(';'), id = c.map((_,i) => i+2).join(';');
+      const t1 = await osrm('table/v1/driving/'+co, `sources=0&destinations=1;${id}`), t2 = await osrm('table/v1/driving/'+co, `sources=${id}&destinations=1`);
+      base = t1.durations[0][0] ?? base;
+      c.forEach((x,i) => { const s = t1.durations[0][i+1], e = t2.durations[i][0]; if(s==null || e==null) return; x.to = s/60; x.det = Math.max(0,(s+e-base)/60); x.road = (t1.destinations[i+1].distance||0)/1000; if(x.det<=rtMax && x.road<6) hits.push(x); }); }
+    RT = {A, B, ln, base:base/60, km:j.routes[0].distance/1000, hits, more:all.length-c.length};
+    rtMsg = ''; rtBusy = false; $('#fpanel').hidden = true; setSheet('mid'); rtDraw(true); drawCrags(); renderChips(); renderList(); $('#list').scrollTop = 0;
+  } catch(e){ rtBusy = false; rtMsg = e.message || 'Das hat nicht geklappt.'; drawRoute(); } }
+function rtClear(){ RT = null; routeLayer.clearLayers(); renderChips(); render(false); }
+const rtList = () => [...RT.hits].sort((x,y) => rtSort==='det' ? x.det-y.det : x.to-y.to);
+function rtDraw(fit){ routeLayer.clearLayers(); if(!RT) return; const ll = RT.ln.map(x => [x[1],x[0]]);
+  L.polyline(ll, {color:'#fff', weight:8, opacity:.8, interactive:false}).addTo(routeLayer); const pl = L.polyline(ll, {color:RCOL, weight:4, interactive:false}).addTo(routeLayer);
+  if(fit) map.fitBounds(pl.getBounds(), {paddingTopLeft:[30,120], paddingBottomRight:[30, innerHeight*.4], animate:false});
+  const used = [];   // kleinster Umweg zuerst beschriftet; was sich überlappen würde, wird ein Punkt
+  rtList().sort((x,y) => x.det-y.det).forEach(x => { const m = x.m, q = map.latLngToLayerPoint(m.p), full = !used.some(u => Math.abs(u.x-q.x)<46 && Math.abs(u.y-q.y)<26); if(full) used.push(q);
+    L.marker(m.p, {icon:L.divIcon({className:'', html:full ? `<div class="rm" style="border-color:${COL[m.g.t]}">+${Math.round(x.det)}′</div>` : `<div class="mk sub" style="background:${COL[m.g.t]}"></div>`, iconSize:full?[42,22]:[12,12], iconAnchor:full?[21,11]:[6,6]}), title:m.k?m.k.n:m.g.n, zIndexOffset:full?500:0}).on('click', () => openDetail(m.g,false,m.i)).addTo(routeLayer); });
+}
+map.on('zoomend', () => { if(RT) rtDraw(false); });
+function rtHtml(){ const L_ = rtList(), gm = m => 'https://www.google.com/maps/dir/?' + new URLSearchParams({api:'1', origin:RT.A.p.join(','), destination:RT.B.p.join(','), waypoints:m.r.join(',')});
+  return `<div class="rth"><div><b>${esc(RT.A.n)} → ${esc(RT.B.n)}</b><div class="hint">${dur(RT.base)} · ${Math.round(RT.km)} km ohne Stopp</div></div><button class="btn sm" data-rx>Beenden</button></div>
+    <div class="fr"><span class="hint" style="margin-right:auto">Sortieren</span><span class="seg"><button data-rs="det" class="${rtSort==='det'?'on':''}">Umweg</button><button data-rs="to" class="${rtSort==='to'?'on':''}">Strecke</button></span></div>` +
+    (L_.length ? L_.map(x => { const m = x.m, o = m.k || m.g, nm = m.k ? m.k.n : m.g.n, oth = [...new Set(x.o.map(y => y.k ? y.k.n : y.g.n))].filter(n => norm(n)!==norm(nm));
+      return `<div class="rti"><button class="it" data-ri="${RT.hits.indexOf(x)}"><span class="sw" style="background:${COL[m.g.t]}"></span><span class="tx"><div class="nm">${esc(nm)}</div>
+        <div class="rg">${[m.k ? esc(m.g.n) : esc(m.g.r), o.gr.length ? (grMin ? `${grSum(o.gr,grLo,grHi)}× ${grRange()}` : nR(grSum(o.gr),m.g)) : '', o.a.length ? aTxt(o.a) : ''].filter(Boolean).join(' · ')}</div>
+        <div class="rg">nach ${dur(x.to)}${x.road>.8?` · ${x.road.toFixed(1).replace('.',',')} km Luftlinie ab Straße`:''}${oth.length?` · + ${oth.length} in der Nähe`:''}</div></span><span class="dt">+${Math.round(x.det)} min</span></button>
+        <a class="btn sm" href="${esc(gm(m))}" target="_blank" rel="noopener noreferrer" aria-label="Route mit Stopp ${esc(nm)} in Google Maps öffnen">Navi</a></div>`; }).join('') : `<div class="empty">Nichts gefunden mit höchstens ${rtMax} min Umweg. Erhöhe den Umweg oder lockere die Filter.</div>`) +
+    `<div class="hint" style="padding:8px">${RT.more>0?`Geprüft wurden die 97 Gebiete, die der Strecke am nächsten liegen. ${RT.more} weitere liegen etwas weiter weg. `:''}Fahrzeiten ohne Verkehr, von OSRM (OpenStreetMap-Daten).</div>`; }
+function drawRoute(){
+  loadPlaces();
+  $('#fpanel').innerHTML = `<div class="fr"><b>Entlang der Route</b>${RT?'<button class="lnk" data-rx>Route beenden</button>':''}</div>
+    <label class="fld">Start<span class="inl"><input id="rtA" list="rtL" value="${esc(rtF.a)}" placeholder="Ort oder Adresse" autocomplete="off" enterkeyhint="next"><button class="btn sm" data-rl>Mein Standort</button></span></label>
+    <label class="fld">Ziel<input id="rtB" list="rtL" value="${esc(rtF.b)}" placeholder="Ort oder Adresse" autocomplete="off" enterkeyhint="search"></label>
+    <div class="fr"><b>Umweg höchstens</b><span class="seg">${[15,30,60,90].map(n => `<button data-rm="${n}" class="${rtMax===n?'on':''}">${n}</button>`).join('')}</span><span class="hint">min</span></div>
+    <button class="btn pri" data-rgo ${rtBusy?'disabled':''} style="width:100%;justify-content:center;margin-top:8px">${rtBusy?'Suche …':'Suchen'}</button><datalist id="rtL"></datalist>
+    <div class="hint" id="fNote" role="status" style="margin-top:8px">${esc(rtMsg) || 'Die Filter für Typ, Ausrichtung und Grad gelten mit. Beim Suchen gehen die Koordinaten an den Routendienst OSRM, genaue Adressen auch an Nominatim (OpenStreetMap).'}</div>`; }
+function rtKeep(){ if($('#rtA')){ rtF.a = $('#rtA').value; rtF.b = $('#rtB').value; } }
+$('#fpanel').addEventListener('keydown', e => { if(e.key==='Enter' && e.target.id==='rtB') rtSearch(); if(e.key==='Enter' && e.target.id==='rtA') $('#rtB').focus(); });
+let fMode = 'asp';
+function drawPanel(){ fMode==='gr' ? drawGrade() : fMode==='rt' ? drawRoute() : drawFilter(); }
+function sunNote(n){ if(fMode!=='asp') return; const e = $('#fNote'); if(!e || $('#fpanel').hidden) return;
   e.textContent = (!n && terrErr) || (sunMode && map.getZoom()<9 ? 'Zoome weiter hinein: Sonne und Schatten werden für den sichtbaren Ausschnitt berechnet.' : (dirOn.size||sunMode) && map.getZoom()>=9 ? `${n||0} passende Punkte im Ausschnitt` : 'Ausrichtung aus den Führern. Wo sie fehlt, zählt die Hangrichtung.'); }
 function drawFilter(){
   const b = d => `<button class="dbtn ${dirOn.has(d)?'on':''}" data-d="${d}" aria-pressed="${dirOn.has(d)}">${DE[d]}</button>`;
@@ -329,20 +458,42 @@ $('#fpanel').addEventListener('click', e => { const t = e.target.closest('button
   if(t.dataset.d) dirOn.has(t.dataset.d) ? dirOn.delete(t.dataset.d) : dirOn.add(t.dataset.d);
   else if('p' in t.dataset) dirOn = new Set({S:['SE','S','SW'],N:['NW','N','NE'],'':[]}[t.dataset.p]);
   else if('s' in t.dataset) sunMode = t.dataset.s;
-  terrFail.clear(); terrErr = ''; renderChips(); drawFilter(); render(false); });
-$('#fpanel').addEventListener('input', e => { if(e.target.id==='fHr'){ sunH = +e.target.value; $('#fH').textContent = hm(sunH*60); clearTimeout(qT); qT = setTimeout(() => { renderChips(); drawCrags(); }, 120); } });
-$('#fpanel').addEventListener('change', e => { if(e.target.id==='fD' && e.target.value){ sunD = e.target.value; drawCrags(); } });
+  else if('g0' in t.dataset){ grMin = 0; grLo = 0; grHi = SC.length-1; }
+  else if('rm' in t.dataset){ rtKeep(); rtMax = +t.dataset.rm; drawRoute(); return; }
+  else if('rgo' in t.dataset){ rtSearch(); return; }
+  else if('rx' in t.dataset){ rtKeep(); rtClear(); drawRoute(); return; }
+  else if('rl' in t.dataset){ rtKeep(); if(!navigator.geolocation){ toast('Standort nicht verfügbar'); return; } navigator.geolocation.getCurrentPosition(p => { rtLoc = [p.coords.latitude,p.coords.longitude]; rtF.a = 'Mein Standort'; if($('#rtB')) rtF.b = $('#rtB').value; drawRoute(); }, () => toast('Standort nicht verfügbar'), {timeout:15000, maximumAge:60000}); return; }
+  terrFail.clear(); terrErr = ''; renderChips(); drawPanel(); render(false); });
+$('#fpanel').addEventListener('input', e => { if(e.target.id==='rtA' || e.target.id==='rtB') $('#rtL').innerHTML = placeSuggest(e.target.value).map(n => `<option value="${esc(n)}">`).join('');
+  if(e.target.id==='fHr'){ sunH = +e.target.value; $('#fH').textContent = hm(sunH*60); clearTimeout(qT); qT = setTimeout(() => { renderChips(); drawCrags(); }, 120); } });
+$('#fpanel').addEventListener('change', e => { if(e.target.id==='fD' && e.target.value){ sunD = e.target.value; drawCrags(); }
+  if(['gLo','gHi','gMin'].includes(e.target.id)){ grLo = +$('#gLo').value; grHi = +$('#gHi').value; if(grLo>grHi){ if(e.target.id==='gLo') grHi = grLo; else grLo = grHi; } grMin = +$('#gMin').value; drawGrade(); renderChips(); render(false); } });
+/* CondiCaster: Direktlink aus dem Index (cc) oder selbst gemerkt. Fehlt er, zählt ein bekannter Link in höchstens 6 km Nähe. */
+const CC = 'https://condicaster.wtf/';
+const ccPath = t => { const m = String(t).trim().match(/^(?:https?:\/\/)?(?:www\.)?condicaster\.wtf\/([^\s\/?#]+-\d{6,})\/?(?:[?#].*)?$/i); return m ? m[1] : null; };
+const ccName = u => { let t = u; try { t = decodeURIComponent(u); } catch(e){} return t.replace(/-\d+$/,'').split('-').map(w => w[0] ? w[0].toUpperCase()+w.slice(1) : '').join(' '); };
+function ccFind(p){ let best = null; const add = (q,u,own) => { const d = kmD(p,q); if(d<=6 && (!best || d<best.d-(own?.3:0))) best = {u, d}; };
+  DATA.forEach(g => { if(g.cc) add(g.p[0], g.cc); }); Object.values(LS.get('cc',{})).forEach(x => add(x.p, x.u, true)); return best; }
+function ccHtml(p, nm){ const f = ccFind(p);
+  return f ? `<a class="btn sm" href="${CC+esc(f.u)}" target="_blank" rel="noopener noreferrer">Wetter: ${esc(ccName(f.u))}${f.d>1.5?` (${Math.round(f.d)} km)`:''}</a><button class="lnk" data-cc>Link ändern</button>`
+    : `<a class="btn sm" href="${CC}" target="_blank" rel="noopener noreferrer" data-ccn="${esc(nm)}">Wetter auf CondiCaster</a><button class="lnk" data-cc>Link merken</button>`; }
+const ccForm = `<div class="ccf"><label class="fld">Seite des Gebiets auf CondiCaster öffnen, Adresse kopieren, hier einfügen<input inputmode="url" autocomplete="off" placeholder="condicaster.wtf/…"></label></div>`;
+function ccWire(el, p, nm, redraw){
+  el.querySelector('[data-ccn]')?.addEventListener('click', () => { navigator.clipboard?.writeText(nm).then(() => toast(`„${nm}“ kopiert – dort ins Suchfeld einfügen`), () => {}); });
+  el.querySelector('[data-cc]').onclick = () => { if(el.querySelector('.ccf')) return; el.insertAdjacentHTML('beforeend', ccForm); const i = el.querySelector('.ccf input'); i.focus();
+    i.oninput = () => { const u = ccPath(i.value); if(!u){ if(i.value.length>20) toast('Das ist keine Gebietsseite von CondiCaster'); return; }
+      const c = LS.get('cc',{}); c[tkey(p)] = {p, u}; LS.set('cc', c); toast('Link gemerkt'); redraw(); }; }; }
 /* Sonnenbalken in der Detailansicht */
-async function sunBox(el, g, p, a, pk){
+async function sunBox(el, g, p, a, pk, nm){
   const tz = tzOf(g,p), wall = g.t==='B' ? [] : a, nav = pk || p;
-  const links = `<div class="row"><a class="btn sm" href="https://www.google.com/maps/dir/?api=1&destination=${nav.join(',')}" target="_blank" rel="noopener noreferrer">Route ${pk?'zum Parkplatz':'hierher'}</a><a class="btn sm" href="https://condicaster.wtf/" target="_blank" rel="noopener noreferrer">Wetter auf CondiCaster</a></div>`;
-  el.innerHTML = '<div class="hint">Berechne Sonne …</div>' + links;
-  let t = terr.get(tkey(p)); if(!t) try { t = await terrainAt(p); terr.set(tkey(p),t); dbPut('kv','terr',[...terr].slice(-3000)).catch(()=>{}); } catch(e){ el.innerHTML = '<div class="hint">Für die Sonnenberechnung wird einmal Internet gebraucht.</div>' + links; return; }
+  const links = () => `<div class="row"><a class="btn sm" href="https://www.google.com/maps/dir/?api=1&destination=${nav.join(',')}" target="_blank" rel="noopener noreferrer">Route ${pk?'zum Parkplatz':'hierher'}</a>${ccHtml(p,nm)}</div>`;
+  el.innerHTML = '<div class="hint">Berechne Sonne …</div>' + links(); const wire = () => ccWire(el, p, nm, () => { const q = el.querySelector('.row'); el.querySelector('.ccf')?.remove(); q.outerHTML = links(); wire(); }); wire();
+  let t = terr.get(tkey(p)); if(!t) try { t = await terrainAt(p); terr.set(tkey(p),t); dbPut('kv','terr',[...terr].slice(-3000)).catch(()=>{}); } catch(e){ el.innerHTML = '<div class="hint">Für die Sonnenberechnung wird einmal Internet gebraucht.</div>' + links(); wire(); return; }
   const draw = () => { const w = sunWin(p,t,wall,sunD,tz), pc = m => ((Math.min(1320,Math.max(300,m))-300)/10.2).toFixed(1), today = sunD===isoToday(), now = (Date.now()-dayStart(sunD,tz))/6e4, dt = new Date(sunD+'T12:00:00').toLocaleDateString('de-DE',{day:'numeric',month:'long'});
     el.innerHTML = `<div class="sunh"><b>${today?'Heute':dt}: ${w.length ? 'Sonne '+w.map(x => hm(x[0])+'–'+hm(x[1])).join(', ') : 'keine direkte Sonne'}</b><input type="date" value="${sunD}" aria-label="Datum"></div>
       <div class="bar2" role="img" aria-label="Sonnenzeiten zwischen 5 und 22 Uhr">${w.map(x => `<i style="left:${pc(x[0])}%;width:${(pc(x[1])-pc(x[0])).toFixed(1)}%"></i>`).join('')}${today && now>300 && now<1320 ? `<u style="left:${pc(now)}%"></u>` : ''}</div><div class="ticks"><span>6</span><span>9</span><span>12</span><span>15</span><span>18</span><span>21</span></div>
-      <div class="hint">${t.e} m ü. M.${wall.length ? '' : t.sl>=12 ? ` · Hang nach ${DE[DIR[Math.round(t.as/45)%8]]}` : ''} · berechnet aus ${wall.length?'Wandausrichtung und ':''}Gelände, ohne Bäume und Wolken</div>${links}`;
-    el.querySelector('input').onchange = e => { if(e.target.value){ sunD = e.target.value; draw(); } }; };
+      <div class="hint">${t.e} m ü. M.${wall.length ? '' : t.sl>=12 ? ` · Hang nach ${DE[DIR[Math.round(t.as/45)%8]]}` : ''} · berechnet aus ${wall.length?'Wandausrichtung und ':''}Gelände, ohne Bäume und Wolken</div>${links()}`; wire();
+    el.querySelector('input[type=date]').onchange = e => { if(e.target.value){ sunD = e.target.value; draw(); } }; };
   draw();
 }
 function render(fit){
@@ -361,26 +512,28 @@ const cragCanvas = L.canvas({padding:.3});
 /* Klettergärten im sichtbaren Ausschnitt. Gleiche Koordinate = ein Punkt mit mehreren Namen. */
 function drawCrags(){
   cragLayer.clearLayers();
+  if(RT && map.getZoom()<11){ if(map.hasLayer(cluster)) map.removeLayer(cluster); return; }   // auf der Route zählen erst mal nur die Treffer
   if(map.getZoom() < 9){ if(!map.hasLayer(cluster)) map.addLayer(cluster); if(map.hasLayer(cragLayer)) map.removeLayer(cragLayer); sunNote(); return; }
   if(!map.hasLayer(cragLayer)) map.addLayer(cragLayer);
   const bb = map.getBounds().pad(.05), pos = new Map(), need = [];
-  const hideG = !!sunMode; if(hideG && map.hasLayer(cluster)) map.removeLayer(cluster); if(!hideG && !map.hasLayer(cluster)) map.addLayer(cluster);
+  const hideG = !!sunMode || !!RT; if(hideG && map.hasLayer(cluster)) map.removeLayer(cluster); if(!hideG && !map.hasLayer(cluster)) map.addLayer(cluster);
   // Bouldergebiete zählen mit ihrem Hauptpunkt mit, sobald nach Sonne gefiltert wird
-  visible.forEach(g => (sunMode && g.t==='B' && !g.ueb ? [...g.k, {n:g.n, p:g.p[0], a:g.a, q:'', main:true}] : g.k).forEach((k,i) => {
+  visible.forEach(g => (sunMode && g.t==='B' && !g.ueb ? [...g.k, {n:g.n, p:g.p[0], a:g.a, gr:g.gr, q:'', main:true}] : g.k).forEach((k,i) => {
     if(!bb.contains(k.p)) return;
     if((sunMode || (dirOn.size && !k.a.length)) && !terr.has(tkey(k.p))) { if(!terrFail.has(tkey(k.p))) need.push(k.p); return; }
-    if(!kDir(k) || !kSun(g,k)) return;
+    if(!kOk(k) || !kSun(g,k)) return;
     const key = g.t+k.p.join(); if(!pos.has(key)) pos.set(key, []); pos.get(key).push({g,k,i}); }));
   pos.forEach(L_ => { const {g,k,i} = L_[0], rough = k.q==='ort' || k.q==='ref';
     const c = L.circleMarker(k.p, {renderer:cragCanvas, radius:k.sub?4:6, color:rough?COL[g.t]:'#fff', weight:rough?2:1.5, fillColor:rough?'#fff':COL[g.t], fillOpacity:.95});
     const names = [...new Set(L_.map(x => x.k.n + (x.k.a.length ? ' · '+aTxt(x.k.a) : '')))];
-    c.bindTooltip(names.slice(0,4).map(esc).join('<br>') + (names.length>4 ? `<br>+ ${names.length-4} weitere` : '') + (rough ? '<br><i>ungefähre Lage</i>' : k.q==='park' ? '<br><i>Parkplatz</i>' : ''), {className:'cl', direction:'top', offset:[0,-4]});
+    c.bindTooltip(names.slice(0,4).map(esc).join('<br>') + (names.length>4 ? `<br>+ ${names.length-4} weitere` : '') + (k.gr.length ? `<br>${grMin ? `${grSum(k.gr,grLo,grHi)}× ${grRange()}` : `${nR(grSum(k.gr),g)}, ${esc(k.gr[0].g)}–${esc(k.gr[k.gr.length-1].g)}`}` : '') + (rough ? '<br><i>ungefähre Lage</i>' : k.q==='park' ? '<br><i>Parkplatz</i>' : ''), {className:'cl', direction:'top', offset:[0,-4]});
     c.on('click', () => openDetail(g,false,k.main?null:i)); cragLayer.addLayer(c); });
   sunNote(pos.size);
   if(need.length) loadTerrain(need);
 }
 map.on('moveend', drawCrags);
 function renderList(){
+  if(RT){ $('#cnt').textContent = `${RT.hits.length} Gebiete entlang der Route`; $('#cntLoc').textContent = `bis ${rtMax} min Umweg`; $('#list').innerHTML = rtHtml(); return; }
   const nOff = DATA.filter(g=>g.f.some(isOffline)).length;
   $('#cnt').textContent = DATA.length ? `${visible.length} von ${DATA.length} Führern` : 'Keine Führerliste';
   $('#cntLoc').textContent = (gdMap.size && gdAuthOk() ? 'Google Drive · ' : '') + (dirOk ? 'Ordner · ' : '') + (nOff ? `${nOff} offline` : 'nichts offline');
@@ -390,16 +543,16 @@ function renderList(){
   const order = [...Object.keys(LAND).filter(k=>by[k]), ...Object.keys(by).filter(k=>!LAND[k])];
   $('#list').innerHTML = order.map(k => `<div class="grp">${esc(landName(k))} · ${by[k].length}</div>` +
     by[k].sort((a,b)=>a.n.localeCompare(b.n,'de')).map(g => `<button class="it" data-id="${esc(g.id)}"><span class="sw" style="background:${COL[g.t]}"></span>
-      <span class="tx"><div class="nm">${favs.has(g.id)?'★ ':''}${esc(g.n)}</div><div class="rg">${esc(g.r)}${g.y?' · '+esc(g.y):''}${g.k.length?' · '+(dirOn.size ? g.k.filter(kDir).length+' von '+g.k.length+' passend' : g.k.length+' Klettergärten'):g.s.length?' · '+g.s.length+' Kapitel':''}</div></span>
+      <span class="tx"><div class="nm">${favs.has(g.id)?'★ ':''}${esc(g.n)}</div><div class="rg">${esc(g.r)}${g.y?' · '+esc(g.y):''}${g.k.length?' · '+(dirOn.size||grMin ? g.k.filter(kOk).length+' von '+g.k.length+' passend' : g.k.length+' Klettergärten'):g.s.length?' · '+g.s.length+' Kapitel':''}</div></span>
       ${g.f.some(isOffline)?'<span class="bd loc">offline</span>':''}</button>`).join('')).join('');
 }
 function renderChips(){
-  $('#chips').innerHTML = `<button class="chip ${dirOn.size||sunMode?'sel':''}" data-f="asp">☀ Ausrichtung${dirOn.size?': '+aTxt(DIR.filter(d=>dirOn.has(d))):''}${sunMode?(sunMode==='sun'?' · sonnig ':' · schattig ')+hm(sunH*60):''}</button>` + Object.entries(TYP).map(([k,v]) => `<button class="chip ${typeOn.has(k)?'':'off'}" data-t="${k}"><span class="dot" style="background:${COL[k]}"></span>${v}</button>`).join('') +
+  $('#chips').innerHTML = `<button class="chip ${RT?'sel':''}" data-f="rt">⇄ Entlang der Route</button><button class="chip ${grMin?'sel':''}" data-f="gr">Grad${grMin?`: ${grRange()} · ab ${grMin}`:''}</button><button class="chip ${dirOn.size||sunMode?'sel':''}" data-f="asp">☀ Ausrichtung${dirOn.size?': '+aTxt(DIR.filter(d=>dirOn.has(d))):''}${sunMode?(sunMode==='sun'?' · sonnig ':' · schattig ')+hm(sunH*60):''}</button>` + Object.entries(TYP).map(([k,v]) => `<button class="chip ${typeOn.has(k)?'':'off'}" data-t="${k}"><span class="dot" style="background:${COL[k]}"></span>${v}</button>`).join('') +
     `<button class="chip ${onlyFav?'sel':''}" data-f="fav">★ Favoriten</button><button class="chip ${onlyLocal?'sel':''}" data-f="loc">Nur offline</button>`;
 }
 $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
   if(b.dataset.t){ const t=b.dataset.t; typeOn.has(t)?typeOn.delete(t):typeOn.add(t); if(!typeOn.size) typeOn=new Set(Object.keys(TYP)); LS.set('types',[...typeOn]); }
-  if(b.dataset.f==='asp'){ $('#fpanel').hidden = !$('#fpanel').hidden; drawFilter(); return; }
+  if(['asp','gr','rt'].includes(b.dataset.f)){ rtKeep(); const same = fMode===b.dataset.f && !$('#fpanel').hidden; fMode = b.dataset.f; $('#fpanel').hidden = same; if(!same) drawPanel(); return; }
   if(b.dataset.f==='fav') onlyFav=!onlyFav; if(b.dataset.f==='loc') onlyLocal=!onlyLocal;
   renderChips(); render(false); });
 $('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => render(true), 250); });
@@ -409,17 +562,17 @@ let cur = null;
 /* Sektoren und Kapitel aus dem Inhaltsverzeichnis: haben keine Koordinaten, springen aber auf die Seite */
 function secRows(g, q){
   const w = norm(q||'').split(/\s+/).filter(Boolean), multi = new Set(g.s.map(x=>x.fi)).size > 1; let last = null;
-  const hits = g.s.filter(x => { const n = norm(x.n); return w.every(y => n.includes(y)) && (w.length || !dirOn.size || dirHit(x.a)); });
+  const hits = g.s.filter(x => { const n = norm(x.n); return w.every(y => n.includes(y)) && (w.length || ((!dirOn.size || dirHit(x.a)) && kGr(x))); });
   if(!hits.length) return '<div class="empty">Kein passendes Kapitel.</div>';
   return hits.map(x => { const f = g.f[x.fi]; let h = '';
     if(multi && x.fi!==last){ last = x.fi; h = `<div class="sech">${esc(f ? (f.lbl||f.name) : '')}</div>`; }
-    return h + `<button class="sec" data-view="${x.fi}" data-pg="${x.pg}"><span>${esc(x.n)}${aBadge(x.a)}</span><small>S. ${x.pg}</small></button>`; }).join('');
+    return h + `<button class="sec" data-view="${x.fi}" data-pg="${x.pg}"><span>${esc(x.n)}${aBadge(x.a)}${x.gr.length?`<span class="gb"><b>${g.gq?'ca. ':''}${nR(grSum(x.gr),g)}</b> ${esc(x.gr[0].g)}–${esc(x.gr[x.gr.length-1].g)}${grMin?` · <b>${grSum(x.gr,grLo,grHi)}× ${grRange()}</b>`:''}</span>`:''}</span><small>S. ${x.pg}</small></button>`; }).join('');
 }
 const secHtml = g => g.s.length ? `<div id="secBox"><h4>Sektoren und Kapitel (${g.s.length})</h4><p class="hint">Aus dem Inhaltsverzeichnis des Führers, ohne Position auf der Karte.</p><div id="secL"></div></div>` : '';
 const findHtml = g => g.k.length + g.s.length > 8 ? '<input id="secQ" class="secq" type="search" placeholder="In diesem Führer suchen" aria-label="Klettergärten und Kapitel suchen" autocomplete="off">' : '';
 function filterDetail(g, q){
   const w = norm(q||'').split(/\s+/).filter(Boolean), ok = n => { const x = norm(n); return w.every(y => x.includes(y)); };
-  g.k.forEach((k,i) => { const el = $('#crag'+i); if(!el) return; el.hidden = !(ok(k.n) && (w.length || kDir(k))); const nx = el.nextElementSibling; if(nx && nx.classList.contains('sunb')) nx.hidden = el.hidden; });
+  g.k.forEach((k,i) => { const el = $('#crag'+i); if(!el) return; el.hidden = !(ok(k.n) && (w.length || kOk(k))); let nx = el.nextElementSibling; while(nx && nx.classList.contains('sunb')){ nx.hidden = el.hidden; nx = nx.nextElementSibling; } });
   const cb = $('#cragBox'); if(cb) cb.hidden = w.length>0 && !g.k.some(k => ok(k.n));
   const sb = $('#secBox'); if(sb){ sb.hidden = w.length>0 && !g.s.some(x => ok(x.n)) && g.k.some(k => ok(k.n)); $('#secL').innerHTML = secRows(g, q); }
 }
@@ -437,33 +590,39 @@ function openDetail(g, fly, ci){
       ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
       ${off ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; }).join('');
   const crags = g.k.length ? `<div id="cragBox"><h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
-      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${k.q==='ort'||k.q==='ref'?' <small>· ungefähre Lage</small>':k.q==='park'?' <small>· Parkplatz</small>':''}${aBadge(k.a)}</span>
+      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${k.q==='ort'||k.q==='ref'?' <small>· ungefähre Lage</small>':k.q==='park'?' <small>· Parkplatz</small>':''}${aBadge(k.a)}${grBadge(k,g,i)}</span>
       <button class="btn sm" data-sun="${i}" aria-label="Sonne und Route für ${esc(k.n)}">☀</button><button class="btn sm" data-fly="${i}">Karte</button>
       ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') + '</div>' : '';
   $('#dBody').innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px">
       <button class="star ${favs.has(g.id)?'on':''}" id="dStar" aria-label="Favorit">★</button><h3>${esc(g.n)}</h3></div>
-    <div class="meta">${esc(g.r)} · ${esc(landName(g.c))}${g.y?' · Ausgabe '+esc(g.y):''}</div>
+    <div class="meta">${[g.r, landName(g.c), g.y?'Ausgabe '+g.y:''].filter(Boolean).map(esc).join(' · ')}</div>
     <div class="tags"><span class="tag t" style="background:${COL[g.t]}">${TYP[g.t]}</span>${g.ueb?'<span class="tag">überregional</span>':''}
       ${g.k.length?'<span class="tag">Klettergärten mit Koordinaten aus dem PDF</span>':`<span class="tag">${esc(SRC[g.src]||'')}</span>`}</div>
-    ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${g.a.length||g.sun?`<div class="note">${g.a.length?aBadge(g.a, g.aq==='hang')+' ':''}${esc(g.sun)}</div>`:''}${!g.ueb&&(g.t==='B'||!g.k.length)?'<div class="sunb" id="gSun"></div>':''}${files}${findHtml(g)}${crags}${secHtml(g)}`;
+    ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${g.a.length||g.sun?`<div class="note">${g.a.length?aBadge(g.a, g.aq==='hang')+' ':''}${esc(g.sun)}</div>`:''}${!g.ueb&&(g.t==='B'||!g.k.length)?'<div class="sunb" id="gSun"></div>':''}${g.gr.length?`<details class="gd" ${g.ueb||g.k.length>1?'':'open'}><summary><b>Schwierigkeiten</b>&nbsp;· ${g.gq?'ca. ':''}${nR(grSum(g.gr),g)} im Führer</summary>${grBox(g,g)}</details>`:''}${files}${findHtml(g)}${crags}${secHtml(g)}`;
   const si = $('#secQ'); if(si){ const own = norm(g.n+' '+g.r), w = norm($('#q').value).split(/\s+/).filter(x => x && !own.includes(x));
     if(ci==null && w.length && [...g.k,...g.s].some(x => w.every(y => norm(x.n).includes(y)))) si.value = w.join(' ');
     si.oninput = () => filterDetail(g, si.value); }
   filterDetail(g, si ? si.value : '');
   $('#detail').classList.add('open');
-  if($('#gSun')) sunBox($('#gSun'), g, g.p[0], g.a, g.pk);
-  if(ci != null) openSun(ci);
+  if($('#gSun')) sunBox($('#gSun'), g, g.p[0], g.a, g.pk, g.n.replace(/\s*\b(Boulder(n|ing)?|Bloc)\b\s*/gi,' ').trim());
+  if(ci != null){ openSun(ci); openGr(ci); }
   if(ci != null) setTimeout(() => $('#crag'+ci)?.scrollIntoView({block:'center'}), 300);
 }
-function openSun(i, toggle){ const row = $('#crag'+i); if(!row) return; const nx = row.nextElementSibling;
-  if(nx && nx.classList.contains('sunb')){ if(toggle) nx.remove(); return; }
-  const d = document.createElement('div'); d.className = 'sunb'; row.after(d); sunBox(d, cur, cur.k[i].p, cur.k[i].a, cur.k[i].pk); }
+function openGr(i, toggle){ const row = $('#crag'+i), k = cur.k[i]; if(!row || !k.gr.length) return; const o = $('#gr_'+i); if(o){ if(toggle) o.remove(); return; }
+  const d = document.createElement('div'); d.className = 'sunb gbx'; d.id = 'gr_'+i; row.after(d); d.innerHTML = grBox(k, cur); }
+function openSun(i, toggle){ const row = $('#crag'+i); if(!row) return; const o = $('#sun_'+i);
+  if(o){ if(toggle) o.remove(); return; }
+  const d = document.createElement('div'); d.className = 'sunb'; d.id = 'sun_'+i; ($('#gr_'+i) || row).after(d); sunBox(d, cur, cur.k[i].p, cur.k[i].a, cur.k[i].pk, cur.k[i].n); }
 $('#dClose').onclick = () => $('#detail').classList.remove('open');
 map.on('click', () => $('#detail').classList.remove('open'));
-$('#list').addEventListener('click', e => { const it = e.target.closest('.it'); if(it){ openDetail(byId(it.dataset.id), true); setSheet('min'); } });
+$('#list').addEventListener('click', e => {
+  if(e.target.closest('[data-rx]')){ rtClear(); return; } const rs = e.target.closest('[data-rs]'); if(rs){ rtSort = rs.dataset.rs; renderList(); return; }
+  const ri = e.target.closest('[data-ri]'); if(ri){ const m = RT.hits[+ri.dataset.ri].m; openDetail(m.g, m.i==null, m.i); setSheet('min'); return; } if(e.target.closest('a')) return;
+  const it = e.target.closest('.it'); if(it){ openDetail(byId(it.dataset.id), true); setSheet('min'); } });
 $('#dBody').addEventListener('click', async e => {
   if(e.target.id==='dStar'){ favs.has(cur.id)?favs.delete(cur.id):favs.add(cur.id); LS.set('favs',[...favs]); render(false); openDetail(cur); return; }
   const fl = e.target.closest('[data-fly]'); if(fl){ map.setView(cur.k[+fl.dataset.fly].p, 14); return; }
+  const gb = e.target.closest('[data-gr]'); if(gb){ openGr(+gb.dataset.gr, true); return; }
   const su = e.target.closest('[data-sun]'); if(su){ openSun(+su.dataset.sun, true); return; }
   const v = e.target.closest('[data-view]'); if(v){ openViewer(cur, +v.dataset.view, +v.dataset.pg); return; }
   const sv = e.target.closest('[data-save]'); if(sv){ await saveOffline(cur.f[+sv.dataset.save]); openDetail(cur); return; }
@@ -491,8 +650,12 @@ async function saveOffline(f){
 /* ---------- PDF-Ansicht (lädt nur die benötigten Teile der Datei) ---------- */
 if(window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js';
 let vDoc = null, vPage = 1, vZoom = 1, vRender = null;
+function pdfOpen(src){
+  class T extends pdfjsLib.PDFDataRangeTransport { requestDataRange(b,e){ src.read(b,e).then(buf => this.onDataRange(b, buf)).catch(()=>{}); } }
+  return pdfjsLib.getDocument({range:new T(src.size, src.head), length:src.size, rangeChunkSize:262144, disableAutoFetch:true, disableStream:true}).promise; }
 async function openViewer(g, fi, pg){
   const f = g.f[fi]; if(!f) return;
+  vRun++; vTxt = null; vKey = fkey(f)+'|'+f.size; vHits = []; vHi = -1; vMark = ''; vVp = null; $('#vhl').innerHTML = ''; $('#vq').value = ''; $('#vst').textContent = ''; $('#vres').innerHTML = ''; $('#vfind').hidden = true;
   $('#vtitle').textContent = g.n; $('#viewer').classList.add('open'); $('#vmsg').textContent = 'Topo wird geöffnet …'; $('#vcan').style.display = 'none';
   let src;
   try { src = await getSource(f); } catch(err){ $('#vmsg').textContent = err.message; return; }
@@ -501,22 +664,77 @@ async function openViewer(g, fi, pg){
     if(vDoc){ vDoc.destroy(); vDoc = null; }
     if(src.label==='Google Drive') $('#vmsg').textContent = 'Topo wird aus Google Drive geladen …';
     await src.init();
-    class T extends pdfjsLib.PDFDataRangeTransport { requestDataRange(b,e){ src.read(b,e).then(buf => this.onDataRange(b, buf)).catch(()=>{}); } }
-    vDoc = await pdfjsLib.getDocument({range:new T(src.size, src.head), length:src.size, rangeChunkSize:262144, disableAutoFetch:true, disableStream:true}).promise;
+    vDoc = await pdfOpen(src);
     $('#vtot').textContent = '/ ' + vDoc.numPages; vZoom = 1; showPage(Math.min(Math.max(1, pg||1), vDoc.numPages));
   } catch(err){ $('#vmsg').textContent = 'Das PDF konnte nicht geöffnet werden' + (err && err.message ? ': ' + err.message : '.'); }
 }
-async function showPage(n){
+/* ---------- Textsuche im geöffneten Topo ----------
+ * Läuft komplett auf dem Gerät. Der gelesene Text wird gemerkt, die nächste Suche im selben Topo ist sofort da. */
+let vKey = '', vTxt = null, vRun = 0, vHits = [], vHi = -1, vQ = '', vMark = '', vDrive = false;
+const tnorm = t => t.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/ß/g,'ss').replace(/[^\p{L}\p{N}+]+/gu,' ');
+/* Text einer Seite, vereinheitlicht, mit Rückverweis auf Textstück und Zeichen. PDFs zerlegen Wörter oft in Stücke:
+   ein Leerzeichen gibt es nur bei echtem Abstand oder neuer Zeile, Trennstriche am Zeilenende werden zusammengezogen. */
+function pageText(tc, back){
+  let t = '', pr = null; const sp = j => { if(t && !t.endsWith(' ')){ t += ' '; if(back) back.push([j,0]); } };
+  tc.items.forEach((x,j) => { if(!('str' in x)) return; const M = x.transform, fs = Math.hypot(M[0],M[1]) || Math.hypot(M[2],M[3]) || 10;
+    if(!x.str){ return; }
+    if(pr){ const ux = pr.u[0], uy = pr.u[1], dx = M[4]-pr.x, dy = M[5]-pr.y, al = dx*ux+dy*uy, ac = Math.abs(-dx*uy+dy*ux), turn = Math.abs(M[0]/fs*ux+M[1]/fs*uy-1) > .3;
+      const line = ac > fs*.45 || turn || al < -fs*1.2; if(line){ if(pr.hy && /^\p{Ll}/u.test(x.str)) ; else sp(j); } else if(al > fs*.18) sp(j); }
+    const n = [...x.str]; n.forEach((ch,c) => { const z = tnorm(ch); if(z===' ' || !z){ if(!(c===n.length-1 && /[-­‐]/.test(ch) && n.length>1)) sp(j); return; } t += z; if(back) for(let u=0;u<z.length;u++) back.push([j,c]); });
+    pr = {x:M[4]+M[0]/fs*x.width, y:M[5]+M[1]/fs*x.width, u:[M[0]/fs,M[1]/fs], hy:/\p{L}[-­‐]\s*$/u.test(x.str)}; });
+  return t; }
+const qRe = q => { const e = tnorm(q).trim().replace(/[+]/g,'\\+').replace(/ /g,' ?'); if(!e) return null; const sh = q.trim().length<=3; return new RegExp(sh ? `(?<![\\p{L}\\p{N}])${e}(?![\\p{L}\\p{N}+])` : e, 'gu'); };
+function vFindOpen(on){ $('#vfind').hidden = !on; if(on){ $('#vq').focus(); $('#vq').select(); } else { vRun++; vMark = ''; vHl(); } }
+async function vSearch(){
+  const q = $('#vq').value.trim(), re = qRe(q), run = ++vRun; vHits = []; vHi = -1; vQ = q; if(!vDoc || !re || q.length<2){ $('#vst').textContent = !vDoc ? 'Topo ist noch nicht geladen.' : q ? 'Mindestens 2 Zeichen.' : ''; $('#vres').innerHTML = ''; vMark=''; vHl(); return; }
+  const doc = vDoc, N = doc.numPages, key = vKey; vMark = q; vHl();
+  if(!vTxt){ const c = await dbGet('kv','txt2:'+key); vTxt = Array.isArray(c) && c.length===N ? c : new Array(N).fill(null); }
+  const T = vTxt, fresh = T.some(x => x==null), order = Array.from({length:N}, (_,i) => (vPage-1+i)%N); let done = 0, bad = 0;
+  $('#vres').innerHTML = '';
+  for(const i of order){
+    if(run!==vRun || doc!==vDoc) return;
+    if(T[i]==null){ try { const p = await doc.getPage(i+1); T[i] = pageText(await p.getTextContent()); if(i+1!==vPage) p.cleanup(); } catch(e){ bad++; if(doc!==vDoc) return; } }
+    if(T[i]){ const t = T[i]; re.lastIndex = 0; let m, k = 0; while((m = re.exec(t)) && k<200){ if(!m[0]) break; vHits.push({pg:i+1, k, s:t.slice(Math.max(0,m.index-28), m.index), m:m[0], e:t.slice(m.index+m[0].length, m.index+m[0].length+44)}); k++; if(vHits.length<=200) vAdd(vHits.length-1); } }
+    if(++done%4===0 || done===N){ $('#vst').textContent = done<N ? `S. ${done} von ${N} · ${vHits.length} Treffer` : ''; if(done%16===0) await new Promise(r => setTimeout(r)); }
+  }
+  if(run!==vRun) return;
+  const chars = T.reduce((a,x) => a+(x?x.length:0), 0);
+  $('#vst').textContent = vHits.length ? `${vHits.length} Treffer` : chars < N*30 ? 'Dieses Topo ist ein Scan ohne Text. Suchen geht hier nicht.' : bad ? 'Nichts gefunden, einige Seiten waren nicht erreichbar.' : 'Nichts gefunden.';
+  if(fresh && !bad) dbPut('kv','txt2:'+key, T).catch(()=>{});
+}
+function vAdd(i){ const h = vHits[i]; $('#vres').insertAdjacentHTML('beforeend', `<button data-h="${i}"><b>S. ${h.pg}</b><span>…${esc(h.s)}<mark>${esc(h.m)}</mark>${esc(h.e)}</span></button>`); }
+function vGo(i){ if(!vHits.length) return; const n = Math.min(vHits.length,200); vHi = (i+n)%n; const h = vHits[vHi]; $('#vres').hidden = true; $('#vq').blur(); $('#vst').textContent = `Treffer ${vHi+1} von ${vHits.length}`; h.pg===vPage ? vHl(h.k) : showPage(h.pg, h.k); }
+/* Treffer auf der Seite gelb markieren */
+async function vHl(k){
+  const box = $('#vhl'); box.innerHTML = ''; const re = vMark && qRe(vMark); if(!re || !vDoc || !vVp) return; const n = vPage, vp = vVp;
+  let tc; try { tc = await (await vDoc.getPage(n)).getTextContent(); } catch(e){ return; } if(n!==vPage || vp!==vVp) return;
+  const map_ = [], t = pageText(tc, map_);
+  let m, i = 0, first = null; box.innerHTML = '';
+  while((m = re.exec(t)) && i<200){ if(!m[0]) break; const by = new Map(); for(let q=m.index;q<m.index+m[0].length;q++){ const [j,c] = map_[q]||[]; if(j==null) continue; const e = by.get(j) || [c,c]; e[0]=Math.min(e[0],c); e[1]=Math.max(e[1],c+1); by.set(j,e); }
+    by.forEach(([a,b],j) => { const x = tc.items[j], L_ = [...x.str].length || 1, M = pdfjsLib.Util.transform(vp.transform, x.transform), h = Math.hypot(M[2],M[3]) || 10, w = x.width*vp.scale, an = Math.atan2(M[1],M[0]);
+      const d = document.createElement('i'); d.style.cssText = `left:${M[4]+Math.cos(an)*w*a/L_}px;top:${M[5]+Math.sin(an)*w*a/L_-h}px;width:${Math.max(4,w*(Math.min(b,L_)-a)/L_)}px;height:${h*1.2}px;transform:rotate(${an}rad);transform-origin:0 ${h}px`; if(i===k){ d.className = 'on'; first = first || d; } box.appendChild(d); }); i++; }
+  if(first) first.scrollIntoView({block:'center', inline:'center'});
+}
+let vVp = null;
+$('#vFind').onclick = () => vFindOpen($('#vfind').hidden);
+$('#vfx').onclick = () => vFindOpen(false);
+$('#vfp').onclick = () => vGo(vHi<0 ? -1 : vHi-1); $('#vfn').onclick = () => vGo(vHi+1);
+let vT = 0;
+$('#vq').addEventListener('input', () => { clearTimeout(vT); $('#vres').hidden = false; vT = setTimeout(vSearch, 450); });
+$('#vq').addEventListener('focus', () => { $('#vres').hidden = false; });
+$('#vq').addEventListener('keydown', e => { e.stopPropagation(); if(e.key==='Enter'){ e.preventDefault(); if(vQ===$('#vq').value.trim() && vHits.length) vGo(vHi+1); else { clearTimeout(vT); vSearch(); } } if(e.key==='Escape') vFindOpen(false); });
+$('#vres').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if(b) vGo(+b.dataset.h); });
+async function showPage(n, hit){
   if(!vDoc) return; vPage = n; $('#vpg').value = n; $('#vmsg').textContent = ''; $('#vcan').style.opacity = '.35';
   try { if(vRender) vRender.cancel(); const p = await vDoc.getPage(n);
     const w = $('#vscroll').clientWidth - 20, b = p.getViewport({scale:1}), s = (w/b.width)*vZoom, dpr = Math.min(window.devicePixelRatio||1, 2);
     const vp = p.getViewport({scale:s*dpr}), c = $('#vcan'); c.width = vp.width; c.height = vp.height; c.style.width = (vp.width/dpr)+'px'; c.style.height = (vp.height/dpr)+'px';
-    vRender = p.render({canvasContext:c.getContext('2d'), viewport:vp}); await vRender.promise; vRender = null;
-    c.style.display = 'inline-block'; c.style.opacity = '1'; $('#vmsg').textContent = ''; $('#vscroll').scrollTop = 0; $('#vscroll').scrollLeft = 0;
+    $('#vhl').innerHTML = ''; vRender = p.render({canvasContext:c.getContext('2d'), viewport:vp}); await vRender.promise; vRender = null;
+    c.style.display = 'block'; c.style.opacity = '1'; $('#vmsg').textContent = ''; $('#vscroll').scrollTop = 0; $('#vscroll').scrollLeft = 0; vVp = p.getViewport({scale:s}); if(vMark) vHl(hit);
     if(n < vDoc.numPages) vDoc.getPage(n+1).catch(()=>{});   // nächste Seite schon vorladen
   } catch(err){ if(err && err.name==='RenderingCancelledException') return; $('#vmsg').textContent = 'Seite konnte nicht angezeigt werden.'; }
 }
-$('#vClose').onclick = () => $('#viewer').classList.remove('open');
+$('#vClose').onclick = () => { vRun++; $('#viewer').classList.remove('open'); };
 /* Wischen: nach links = nächste Seite, nach rechts = vorige. Bei Zoom erst am Rand umblättern. */
 let sx = null, sy0 = null, st0 = 0;
 $('#vscroll').addEventListener('touchstart', e => { if(e.touches.length!==1){ sx = null; return; } sx = e.touches[0].clientX; sy0 = e.touches[0].clientY; st0 = Date.now(); }, {passive:true});
@@ -533,6 +751,7 @@ $('#vIn').onclick = () => { vZoom = Math.min(vZoom*1.4, 5); showPage(vPage); };
 $('#vOut').onclick = () => { vZoom = Math.max(vZoom/1.4, .5); showPage(vPage); };
 $('#vpg').addEventListener('change', e => { const n = parseInt(e.target.value,10); if(vDoc && n>=1 && n<=vDoc.numPages) showPage(n); else e.target.value = vPage; });
 document.addEventListener('keydown', e => { if(!$('#viewer').classList.contains('open')) return;
+  if((e.ctrlKey||e.metaKey) && e.key==='f'){ e.preventDefault(); vFindOpen(true); return; } if(/INPUT/.test(e.target.tagName)) return;
   if(e.key==='ArrowRight') $('#vNext').click(); if(e.key==='ArrowLeft') $('#vPrev').click(); if(e.key==='Escape') $('#vClose').click(); });
 
 /* ---------- Import: Index, einzelne PDFs, ZIP (auch ZIP64) ---------- */
@@ -545,7 +764,7 @@ $('#fileIn').addEventListener('change', async e => {
   for(let i=0;i<fs.length;i++){ const f = fs[i], hit = matchFile(f.name, f.size);
     logBox(`Speichere ${i+1} / ${fs.length} …<div class="bar2"><i style="width:${(i+1)/fs.length*100}%"></i></div>`);
     if(!hit){ skip.push(f.name); continue; } try { await storeBlob(fkey(hit), f); ok++; } catch(err){ fail.push(f.name); } }
-  logBox(`<b>${ok}</b> Topo(s) offline gespeichert.` + (skip.length?`<br>Nicht zugeordnet: ${skip.map(esc).join(', ')} – bitte direkt beim Führer holen.`:'') +
+  logBox(`<b>${ok}</b> Topo(s) offline gespeichert.` + (skip.length?`<br>Nicht zugeordnet: ${skip.map(esc).join(', ')} – unter „Neue Topos“ aufnehmen.`:'') +
     (fail.length?`<br><span style="color:#b3261e">Fehlgeschlagen: ${fail.map(esc).join(', ')}</span>`:''));
   await refreshOffline();
 });
@@ -596,6 +815,111 @@ $('#zipIn').addEventListener('change', async e => {
   await refreshOffline();
 });
 
+/* ---------- Neue Topos aufnehmen ----------
+ * Vergleicht Drive/Ordner mit der Führerliste, liest ein neues PDF auf dem Gerät aus (Koordinaten, Kapitel, Grade)
+ * und trägt es ein. Die Ergänzung liegt lokal, bis du die erweiterte topos-index.json in deinen Ordner legst. */
+let ADD = {guides:[], alts:[]}, RAW = null, dirNew = [], addCur = null;
+const knownName = n => BYNAME.has(norm(n));
+function newPdfs(){ const o = [], seen = new Set(); gdMap.forEach((v,n) => { if(!knownName(n) && !seen.has(n)){ seen.add(n); o.push({name:base(v[0].path), path:v[0].path, size:v[0].size, gd:v[0]}); } });
+  dirNew.forEach(p => { const n = norm(base(p)); if(!knownName(n) && !seen.has(n)){ seen.add(n); o.push({name:base(p), path:p, size:0, dir:p}); } }); return o.sort((a,b) => a.path.localeCompare(b.path,'de')); }
+async function scanDirNew(){ dirNew = []; if(!dir || !dirOk) return; const m = new Map(); try { await walk(dir,'',m,0); } catch(e){} nameMap = m; dirNew = [...m.values()]; }
+function mergeAdds(json){   // lokale Ergänzungen an die geladene Liste hängen, solange sie dort noch fehlen
+  const j = Array.isArray(json) ? {version:2, guides:json} : json, G = [...(j.guides||[])], names = new Set(G.flatMap(g => (g.f||[]).flatMap(f => [f.path||f.name, ...(f.alt||[])]).map(x => norm(base(x)))));
+  ADD.alts.forEach(a => { const i = G.findIndex(g => String(g.id)===String(a.id)); if(i<0 || names.has(norm(a.name))) return; const g = G[i], f = g.f.map((x,q) => q===0 ? {...x, alt:[...(x.alt||[]), a.name]} : x); G[i] = {...g, f}; });
+  ADD.guides.forEach(g => { if(!names.has(norm(base(g.f[0].path)))) G.push(g); }); return {...j, guides:G}; }
+const pendingAdds = () => { const G = (Array.isArray(RAW) ? RAW : RAW && RAW.guides) || [], names = new Set(G.flatMap(g => (g.f||[]).flatMap(f => [f.path||f.name, ...(f.alt||[])]).map(x => norm(base(x)))));
+  return ADD.guides.filter(g => !names.has(norm(base(g.f[0].path)))).length + ADD.alts.filter(a => !names.has(norm(a.name))).length; };
+async function saveAdds(){ await dbPut('kv','adds',ADD); setIndex(RAW || {guides:[]}); updDirStat(); render(false); updNew(); }
+function updNew(){ const L_ = newPdfs(), n = pendingAdds();
+  $('#newList').innerHTML = (L_.length ? L_.slice(0,60).map(x => `<div class="nw"><span>${esc(x.name)}<small>${esc(x.path.split('/').slice(0,-1).join(' / ')||'Hauptordner')}${x.size?' · '+Math.round(x.size/1e6)+' MB':''}</small></span><button class="btn sm pri" data-nw="${esc(x.path)}">Aufnehmen</button></div>`).join('') : `<div class="hint">${gdMap.size||dirNew.length ? 'Alle gefundenen PDFs sind schon eingetragen.' : 'Verbinde zuerst Google Drive oder deinen Ordner.'}</div>`)
+    + ADD.guides.map((g,i) => `<div class="nw"><span>✓ ${esc(g.n)}<small>von dir aufgenommen</small></span><button class="btn sm" data-nwdel="${i}">Entfernen</button></div>`).join('');
+  $('#expBox').hidden = !n; $('#expTxt').textContent = `${n} ${n===1?'Ergänzung ist':'Ergänzungen sind'} bisher nur auf diesem Gerät.`; }
+/* PDF auslesen */
+const G_F = '[3-9][abc]\\+?', G_U = '(?:1[01]|[3-9])[+-]?', G_Y = '5\\.\\d{1,2}[abcd]?[+-]?';
+function countGrades(lines, sy){
+  const g = {F:G_F, U:G_U, Y:G_Y}[sy], whole = new RegExp(`^(${g})(?:/.{1,3})?$`), out = [], num = /^\s*\d{1,3}[a-z]?\s*[.)]\s*\S/, rank = x => gIdx(x, sy);
+  const toks = l => l.split(/\t|\s+/).map(x => x.replace(/^[(\[]|[)\],;*]+$/g,'')).filter(Boolean);
+  if(lines.filter(l => num.test(l)).length >= 3){ let c = null; const fl = () => { if(c) out.push(c); c = null; }; let on = false, age = 0;
+    lines.forEach(l => { if(num.test(l)){ fl(); on = true; age = 0; } if(!on || ++age>9) return; const t = toks(l), pitch = /^(?:SL|L)\s?\d/.test(l); t.forEach((x,i) => { const m = x.match(whole); if(!m || (sy==='U' && /^\d+$/.test(m[1]) && i===0 && t.length>1)) return; const alone = t.length<=2 || i===t.length-1 || /^\d+\s?m?$/.test(t[i+1]||'') || pitch; if(alone && (!c || pitch) && (!c || rank(m[1])>rank(c))) c = m[1]; }); }); fl(); if(out.length>=3) return out; out.length = 0; }
+  lines.forEach(l => { const t = toks(l); if(!t.length || t.length>14) return; const i = t.findIndex((x,q) => whole.test(x) && (q===t.length-1 || /^\d+\s?m?$|^\*+$|^(?:sd|ss)$/i.test(t[q+1]||'')) && !(sy==='U' && /^\d+$/.test(x) && t.length===1)); if(i>=0) out.push(t[i].match(whole)[1]); });
+  return out; }
+function findCoords(txt){ const o = [], ok = (a,b) => Math.abs(a)<=72 && Math.abs(a)>1 && Math.abs(b)<=180 && o.push([+a.toFixed(5),+b.toFixed(5)]); let m;
+  const d = /(?<![\d.])(-?\d{1,2}[.,]\d{4,8})\s*°?\s*[NnSs]?\s*[,;\/ |]*\s*[EeOoWw]?\s*(-?\d{1,3}[.,]\d{4,8})(?!\d)/g; while((m = d.exec(txt))) ok(+m[1].replace(',','.'), +m[2].replace(',','.') * (/[Ww]/.test(m[0]) && !m[2].startsWith('-') ? -1 : 1));
+  const q = /(?:[NS]\s*)?(\d{1,2})\s*°\s*(\d{1,2}(?:[.,]\d+)?)\s*(?:['’′´]\s*(?:(\d{1,2}(?:[.,]\d+)?)\s*(?:["”″]|['’′´]{2}))?)?\s*([NS])?\s*[,;\/ ]*\s*(?:([EOW])\s*)?(\d{1,3})\s*°\s*(\d{1,2}(?:[.,]\d+)?)\s*(?:['’′´]\s*(?:(\d{1,2}(?:[.,]\d+)?)\s*(?:["”″]|['’′´]{2}))?)?\s*([EOW])?/g, f = x => x ? +String(x).replace(',','.') : 0;
+  while((m = q.exec(txt))) ok((+m[1]+f(m[2])/60+f(m[3])/3600)*(m[4]==='S'?-1:1), (+m[6]+f(m[7])/60+f(m[8])/3600)*((m[9]||m[5])==='W'?-1:1)); return o; }
+const linkCoord = u => { let t = u; try { t = decodeURIComponent(u); } catch(e){} const m = t.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || t.match(/(-?\d{1,2}\.\d{3,})\s*(?:,|\+|\s)+\s*(-?\d{1,3}\.\d{3,})/); return m ? [+m[1],+m[2]] : null; };
+const nice = t => { t = t.replace(/\s+/g,' ').trim(); return t===t.toUpperCase() ? t.toLowerCase().replace(/(^|[\s('’\-])(\p{L})/gu, (_,a,b) => a+b.toUpperCase()) : t; };
+/* QR-Codes mit Karten-Links: Seite groß zeichnen, Code lesen, überdecken, nächsten suchen */
+const loadQr = () => window.jsQR ? Promise.resolve() : new Promise((res,rej) => { const e = document.createElement('script'); e.src = 'vendor/jsqr/jsQR.js'; e.onload = res; e.onerror = rej; document.head.appendChild(e); });
+async function qrPage(doc, n){
+  const p = await doc.getPage(n), v0 = p.getViewport({scale:1}), out = [], c = document.createElement('canvas'), x = c.getContext('2d', {willReadFrequently:true});
+  const vp = p.getViewport({scale:Math.min(4, 2200/Math.max(v0.width,v0.height))}); c.width = vp.width; c.height = vp.height; await p.render({canvasContext:x, viewport:vp}).promise;
+  const W = c.width, H = c.height, tile = (a,b,w,h) => { for(let q=0;q<4;q++){ const im = x.getImageData(a,b,w,h), r = jsQR(im.data, w, h, {inversionAttempts:'dontInvert'}); if(!r) return; const l = r.location, xs = [l.topLeftCorner.x,l.topRightCorner.x,l.bottomLeftCorner.x,l.bottomRightCorner.x], ys = [l.topLeftCorner.y,l.topRightCorner.y,l.bottomLeftCorner.y,l.bottomRightCorner.y];
+      const g = linkCoord(r.data); if(g) out.push(g); x.fillStyle = '#fff'; x.fillRect(a+Math.min(...xs)-6, b+Math.min(...ys)-6, Math.max(...xs)-Math.min(...xs)+12, Math.max(...ys)-Math.min(...ys)+12); } };
+  tile(0,0,W,H); const tw = Math.ceil(W*.4), th = Math.ceil(H*.3); for(let b=0;b<H-th*.4;b+=Math.floor(th*.75)) for(let a=0;a<W-tw*.4;a+=Math.floor(tw*.75)) tile(a,b,Math.min(tw,W-a),Math.min(th,H-b));
+  c.width = c.height = 0; p.cleanup(); return out; }
+async function analyse(doc, say){
+  const N = doc.numPages, P = []; let links = 0;
+  const outl = []; try { const walkO = async (L_, d) => { for(const x of L_||[]){ let de = x.dest; if(typeof de==='string') de = await doc.getDestination(de); if(Array.isArray(de) && de[0]){ try { const pg = typeof de[0]==='number' ? de[0]+1 : await doc.getPageIndex(de[0])+1; outl.push({n:nice(x.title||''), pg, d}); } catch(e){} } if(d<2) await walkO(x.items, d+1); } }; await walkO(await doc.getOutline(), 0); } catch(e){}
+  for(let i=1;i<=N;i++){ const o = {pts:[], lines:[], h:'', fs:0}; P.push(o); try { const p = await doc.getPage(i), tc = await p.getTextContent(); let l = '', raw = '';
+      const big = new Map(); tc.items.forEach(x => { if(!('str' in x)) return; l += x.str + (x.hasEOL ? '' : x.str ? ' ' : ''); if(x.hasEOL){ o.lines.push(l.trim()); l = ''; } const fs = Math.round(Math.hypot(x.transform[2],x.transform[3])*2)/2; if(/\p{L}{3}/u.test(x.str) && x.str.trim().length<60) big.set(fs, ((big.get(fs)||'')+' '+x.str).slice(0,90)); }); if(l) o.lines.push(l.trim());
+      raw = o.lines.join('\n'); o.pts = findCoords(raw); const mx = Math.max(0,...big.keys()); if(mx){ o.fs = mx; o.h = nice(big.get(mx)).slice(0,60); }
+      (await p.getAnnotations()).forEach(a => { const c = a.url && linkCoord(a.url); if(c){ o.pts.push(c); links++; } }); p.cleanup(); } catch(e){} if(i%5===0 || i===N) say(`Lese Seite ${i} von ${N} …`); }
+  const all = P.map(p => p.lines.join('\n')).join('\n'), cnt = r => (all.match(r)||[]).length, nF = cnt(/(?<![\w.,])[4-9][abc]\+?(?!\w)/g), nU = cnt(/(?<![\w.,\/:-])(?:1[01]|[4-9])[+-](?![\w\d])/g), nY = cnt(/(?<![\w.])5\.(?:[6-9]|1[0-5])[abcd+-]?(?!\w)/g), sy = nY>nF && nY>nU ? 'Y' : nU>nF ? 'U' : 'F';
+  const gr = P.map(p => countGrades(p.lines, sy));
+  let ch = outl.filter(x => x.n.length>1 && x.pg>0); if(ch.length<4){ const f = P.map(p => p.fs).filter(Boolean).sort((a,b) => a-b), lim = f[Math.floor(f.length*.75)]||0; ch = []; P.forEach((p,i) => { if(p.fs && p.fs>=lim && p.fs>=13 && /\p{L}{3}/u.test(p.h) && (!ch.length || fold(ch[ch.length-1].n)!==fold(p.h))) ch.push({n:p.h, pg:i+1}); }); ch = ch.slice(0,300); }
+  ch.sort((a,b) => a.pg-b.pg);
+  // Führer mit QR-Codes statt gedruckter Koordinaten: Anfangsseiten der Kapitel absuchen
+  if(P.filter(p => p.pts.length).length < ch.length*.3){ const pg = [...new Set((ch.length ? ch : P.map((_,i) => ({pg:i+1}))).flatMap(x => [x.pg, x.pg+1]))].filter(n => n<=N && !P[n-1].pts.length).slice(0,400); let hit = 0;
+    try { await loadQr(); for(let i=0;i<pg.length;i++){ if(!addCur) break; if(i===40 && !hit) break; say(`Suche QR-Codes … ${i+1} von ${pg.length} Seiten${hit?`, ${hit} Koordinaten`:''}`); try { const g = await qrPage(doc, pg[i]); P[pg[i]-1].pts.push(...g); hit += g.length; } catch(e){} await new Promise(r => setTimeout(r)); } } catch(e){} }
+  let k = []; P.forEach((p,i) => { const u = p.pts.filter((q,x) => p.pts.findIndex(z => kmD(z,q)<.05)===x); if(u.length>6) return; u.forEach(q => { const c = [...ch].reverse().find(x => x.pg<=i+1 && i+1-x.pg<=8); k.push({n:c ? c.n : p.h || `Seite ${i+1}`, p:q, pg:c ? c.pg : i+1}); }); });
+  if(k.length>2){ const md = a => [...a].sort((x,y) => x-y)[a.length>>1], c = [md(k.map(x => x.p[0])), md(k.map(x => x.p[1]))]; k = k.filter(x => kmD(x.p,c)<500); }
+  k = k.filter((x,i) => k.findIndex(y => y.n===x.n && kmD(x.p,y.p)<1)===i);
+  const enc = a => { const c = new Map(); a.forEach(x => c.set(x,(c.get(x)||0)+1)); return [...c].sort((x,y) => gIdx(x[0],sy)-gIdx(y[0],sy) || (x[0]<y[0]?-1:1)).map(([g,n]) => g+':'+n).join(','); };
+  const st = [...new Set([...k,...ch].map(x => x.pg))].sort((a,b) => a-b); st.forEach((a,i) => { const e = enc(gr.slice(a-1, Math.min((st[i+1]||N+1)-1, a+44)).flat()); if(e) [...k,...ch].forEach(x => { if(x.pg===a) x.gr = e; }); });
+  const nn = new Set(k.map(x => fold(x.n)+x.pg));
+  return {N, sy, k, s:ch.filter(x => !nn.has(fold(x.n)+x.pg)).map(({n,pg,gr}) => gr ? {n,pg,gr} : {n,pg}), gr:enc(gr.flat()), nr:gr.flat().length, text:all.length, boulder:cnt(/\bboulder|\bbloc\b|\bsd\b/gi) > N/2 }; }
+const CGUESS = Object.entries({DE:'deutschland|pfalz|franken|schwarzwald|alb',CH:'schweiz|suisse|tessin|ticino|wallis|graub',AT:'österreich|austria|tirol',IT:'italien|italia|arco|dolomit|sardinien|finale',FR:'frankreich|france|fontaine|provence',ES:'spanien|españa|mallorca|catalun',GR:'griechenland|greece|kalymnos|leonidio',HR:'kroatien|croatia|istr|paklenica',SI:'slowen',PT:'portugal',LU:'luxemb',NO:'norw',SE:'schwed',GB:'england|wales|scotland|uk',TR:'türk',US:'usa|yosemite',CZ:'tschech'});
+async function addOpen(x, blob){
+  addCur = {x, blob, an:null}; const nm = x.name.replace(/\.pdf$/i,'').replace(/_?ocred|_?compressed/gi,'').replace(/[_]+/g,' ').replace(/\s+/g,' ').trim(), y = (nm.match(/(?:19|20)\d\d/)||[])[0]||'', co = (CGUESS.find(([,r]) => new RegExp(r,'i').test(x.path)) || CGUESS.find(([,r]) => new RegExp(r,'i').test(nm)) || [''])[0];
+  const gs = [...DATA].sort((a,b) => a.n.localeCompare(b.n,'de'));
+  $('#addBox').innerHTML = `<h3>Topo aufnehmen</h3><p class="hint">${esc(x.path)}</p>
+    <label class="fld">Was ist das?<select id="aW"><option value="">Ein neuer Führer</option><optgroup label="Andere Datei für einen vorhandenen Führer">${gs.map(g => `<option value="${esc(g.id)}">${esc(g.n)}${g.y?' ('+g.y+')':''}</option>`).join('')}</optgroup></select></label>
+    <div id="aF"><label class="fld">Name<input id="aN" value="${esc(nm.replace(/\s*(?:19|20)\d\d\s*/,' ').trim())}"></label>
+    <div class="two"><label class="fld">Art<select id="aT">${Object.entries(TYP).map(([k,v]) => `<option value="${k}" ${/boulder|bloc/i.test(nm)?(k==='B'?'selected':''):''}>${v}</option>`).join('')}</select></label><label class="fld">Ausgabe<input id="aY" inputmode="numeric" maxlength="4" value="${y}"></label></div>
+    <div class="two"><label class="fld">Land<select id="aC"><option value="">–</option>${Object.entries(LAND).map(([k,v]) => `<option value="${k}" ${k===co?'selected':''}>${v}</option>`).join('')}</select></label><label class="fld">Region<input id="aR" placeholder="z. B. Gardasee"></label></div>
+    <label class="fld">Lage auf der Karte<span class="inl"><input id="aP" list="aPl" placeholder="Ort, z. B. Arco" autocomplete="off"><button class="btn sm" id="aM">Kartenmitte</button></span></label><datalist id="aPl"></datalist></div>
+    <div class="stat" id="aS">PDF wird geöffnet …</div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="aX">Abbrechen</button><button class="btn pri" id="aOk">Aufnehmen</button></div>`;
+  $('#addp').classList.add('open'); loadPlaces(); const me_ = addCur;
+  $('#aW').onchange = () => { $('#aF').hidden = $('#aS').hidden = !!$('#aW').value; };
+  $('#aP').oninput = () => { $('#aPl').innerHTML = placeSuggest($('#aP').value).map(n => `<option value="${esc(n)}">`).join(''); };
+  $('#aM').onclick = () => { const c = map.getCenter().wrap(); $('#aP').value = c.lat.toFixed(4)+', '+c.lng.toFixed(4); };
+  $('#aX').onclick = () => { addCur = null; $('#addp').classList.remove('open'); }; $('#aOk').onclick = addSave;
+  const say = t => { if(addCur===me_ && $('#aS')) $('#aS').innerHTML = t; };
+  try { let src; if(blob) src = blobSource(blob); else if(x.gd) src = gdSource(x.gd); else { let h = dir; const ps = x.dir.split('/'); for(const q of ps.slice(0,-1)) h = await h.getDirectoryHandle(q); src = blobSource(await (await h.getFileHandle(ps[ps.length-1])).getFile()); }
+    await src.init(); me_.size = src.size; const doc = await pdfOpen(src); const a = await analyse(doc, say); doc.destroy(); me_.an = a;
+    say(`<b>${a.N}</b> Seiten ausgelesen: <b>${a.k.length}</b> Koordinaten, <b>${a.s.length}</b> Kapitel, <b>${a.nr}</b> Routengrade.` + (a.text < a.N*30 ? '<br>Das ist ein Scan ohne Text. Der Führer kommt als ein Punkt auf die Karte.' : ''));
+    if(addCur===me_){ if(a.boulder && $('#aT').value==='S') $('#aT').value = 'B'; if(a.k.length && !$('#aP').value){ const m = v => v.sort((p,q) => p-q)[v.length>>1]; $('#aP').value = m(a.k.map(z => z.p[0])).toFixed(4)+', '+m(a.k.map(z => z.p[1])).toFixed(4); } }
+  } catch(e){ say('Das PDF ließ sich nicht auslesen. Du kannst es trotzdem mit Name und Lage aufnehmen.'); } }
+async function addSave(){
+  const c = addCur; if(!c) return; const w = $('#aW').value;
+  if(w){ ADD.alts.push({id:w, name:c.x.name}); }
+  else { const nm = $('#aN').value.trim(), t = $('#aP').value.trim(); if(!nm){ toast('Bitte einen Namen eintragen'); return; } if(!t){ toast('Bitte die Lage eintragen'); return; } let pos; try { pos = (await geocode(t)).p; } catch(e){ toast(e.message); return; }
+    if(!c.an && !/nicht auslesen/.test($('#aS').textContent) && await ask('Das PDF wird noch ausgelesen. Ohne Kapitel und Grade aufnehmen?', ['Warten','Aufnehmen'])!==1) return;
+    const a = c.an || {k:[],s:[]}, g = {id:'neu-'+Date.now().toString(36), n:nm, c:$('#aC').value, r:$('#aR').value.trim(), t:$('#aT').value, y:+$('#aY').value||null, src:'titel', p:[pos], f:[{path:c.x.path, size:c.size||c.x.size||0}]};
+    if(a.k.length) g.k = a.k; if(a.s.length) g.s = a.s; if(a.gr && a.nr>7){ g.gr = a.gr; g.gs = a.sy; g.gq = 'o'; } ADD.guides.push(g); }
+  addCur = null; await saveAdds(); if(c.blob){ const f = matchFile(c.x.name, c.blob.size); if(f){ try { await storeBlob(fkey(f), c.blob); await refreshOffline(); } catch(e){} } }
+  $('#addp').classList.remove('open'); toast('Aufgenommen'); const g = DATA.find(g => g.f.some(f => norm(f.name)===norm(c.x.name) || f.alt.some(z => norm(z)===norm(c.x.name)))); if(g){ $('#panel').classList.remove('open'); openDetail(g, true); } }
+$('#newBox').addEventListener('click', async e => { const a = e.target.closest('[data-nw]'), d = e.target.closest('[data-nwdel]');
+  if(a){ const x = newPdfs().find(z => z.path===a.dataset.nw); if(x) addOpen(x); }
+  if(d && await ask(`„${ADD.guides[+d.dataset.nwdel].n}“ wieder von der Karte nehmen? Das PDF bleibt, wo es ist.`, ['Abbrechen','Entfernen'])===1){ ADD.guides.splice(+d.dataset.nwdel,1); await saveAdds(); } });
+$('#btnNew').onclick = async () => { $('#newList').innerHTML = '<div class="hint">Suche …</div>'; try { if(GD.links && gdAuthOk()) await gdScan(); await scanDirNew(); } catch(e){ toast(e.message); } render(false); updGdStat(); updNew(); };
+$('#newIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if(f) addOpen({name:f.name, path:f.name, size:f.size}, f); });
+$('#btnExp').onclick = async () => { const j = mergeAdds(RAW || {version:2, guides:[]}); j.generated = isoToday(); const f = new File([JSON.stringify(j)], INDEX_NAME, {type:'application/json'});
+  if(/iPhone|iPad|Android/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({files:[f]})){ try { await navigator.share({files:[f]}); } catch(e){} return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = INDEX_NAME; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
+
 /* ---------- Speicher-Übersicht ---------- */
 async function refreshOffline(){ offline = new Set(await dbKeys('pdf')); render(false); updStat(); }
 async function updStat(){
@@ -607,7 +931,7 @@ async function updStat(){
   $('#stat').innerHTML = s;
   $('#offList').innerHTML = [...offline].map(k => { const x = ALLFILES.get(k); return `<li>${esc(x ? x.g.n+': '+x.f.name : k)}</li>`; }).join('') || '<li>Noch keine.</li>';
 }
-function openPanel(){ $('#panel').classList.add('open'); updGdStat(); updDirStat(); updStat(); }
+function openPanel(){ $('#panel').classList.add('open'); updNew(); updGdStat(); updDirStat(); updStat(); }
 $('#btnLib').onclick = openPanel;
 $('#pClose').onclick = () => $('#panel').classList.remove('open');
 $('#panel').addEventListener('click', e => { if(e.target.id==='panel') $('#panel').classList.remove('open'); });
@@ -645,6 +969,7 @@ $('#btnLoc').onclick = () => {
 (async () => {
   renderChips();
   await openDb();
+  const ad = await dbGet('kv','adds'); if(ad && ad.guides) ADD = ad;
   const saved = await dbGet('kv','index'); if(saved){ try { setIndex(saved); } catch(e){} }
   const te = await dbGet('kv','terr'); if(Array.isArray(te)) te.forEach(([k,v]) => terr.set(k,v)); terrSaved = terr.size;
   const gl = await dbGet('kv','gdList'); if(gl && gl.files){ gdMap = new Map(gl.files); gdIndexId = gl.idx || null; }

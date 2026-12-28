@@ -16,10 +16,11 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 | Offline gespeicherte Topos | Browser-Speicher deines Geräts | nein |
 
 - Die Seite hat keinen eigenen Server. Topos kommen direkt vom Browser aus Google Drive, aus deinem Ordner oder aus dem Gerätespeicher. Die App liest die PDFs direkt aus dem Ordner, den du freigibst, oder aus dem Speicher deines Geräts.
-- Die einzige Verbindung nach außen sind die Kartenkacheln von OpenStreetMap. Deren Nutzungsregeln verlangen, dass der Browser mitschickt, von welcher Website die Anfrage kommt. Gesendet wird nur die Domain (z. B. `https://deinname.github.io`), weder der Pfad noch Daten.
+- Beim Anzeigen der Karte gehen nur Anfragen nach Kartenkacheln an OpenStreetMap. Deren Nutzungsregeln verlangen, dass der Browser mitschickt, von welcher Website die Anfrage kommt. Gesendet wird nur die Domain (z. B. `https://deinname.github.io`), weder der Pfad noch Daten.
 - Die Karte funktioniert deshalb nur, wenn die App über `https://` aufgerufen wird (GitHub Pages). Öffnest du `index.html` direkt als Datei, sperrt OpenStreetMap die Kacheln. Dann erscheint nur die eingebaute Grundkarte.
 - Eine Content-Security-Policy in `index.html` blockiert alle anderen Verbindungen.
 - Für Sonne und Schatten lädt die App Höhendaten (AWS Terrain Tiles). Dabei geht nur die Kachelnummer raus, also ein etwa 27 km großes Kartenfeld. Die Berechnung läuft auf deinem Gerät. Einmal geladene Felder bleiben offline verfügbar.
+- **Entlang der Route** fragt erst nach außen, wenn du auf „Suchen“ tippst. An den Routendienst OSRM (router.project-osrm.org) gehen die Koordinaten von Start, Ziel und bis zu 97 Gebieten nahe der Strecke, ohne Namen und ohne Führerdaten. Genaue Adressen gehen zusätzlich an Nominatim (OpenStreetMap). Orte findet die App in der eigenen Liste `vendor/places.json`.
 - `.gitignore` verhindert, dass PDFs, ZIPs oder `topos-index*.json` aus Versehen hochgeladen werden.
 
 ## Benutzung
@@ -41,6 +42,16 @@ Die Ausrichtung stammt aus den Führern (`a` im Index, z. B. `"S SW"`). Fehlt si
 
 Hohle Punkte auf der Karte haben eine ungefähre Lage (`q`: `ort` = Ortsmitte, `ref` = gleicher Name in einem anderen Führer). `park` ist der Parkplatz, `pk` der Parkplatz zu einer Wand.
 
+## Schwierigkeiten
+
+Jeder Klettergarten zeigt, wie viele Routen es je Grad gibt. Tippe auf „34 Routen 6a–8b“ für die Verteilung. Der Filter „Grad“ zeigt nur Gebiete mit genug passenden Routen, z. B. mindestens fünf 7a.
+
+Die Zahlen sind automatisch aus dem Text der Topos gezählt (`gr` im Index, z. B. `"6a:3,7a+:2"`, `gs` = Skala: `F` französisch/Fb, `U` UIAA, `Y` amerikanisch, `V` V-Skala). `gq:"o"` steht für einen Scan, dort sind die Zahlen ungefähr. `gm` heißt, dass mehrere Gebiete auf derselben Seite stehen. Für den Filter rechnet die App andere Skalen ungefähr um.
+
+## Entlang der Route
+
+Start und Ziel eintragen, den größten Umweg wählen, „Suchen“ tippen. Die Liste zeigt die Gebiete mit dem kleinsten Umweg zuerst. Der Umweg ist die zusätzliche Fahrzeit für Hin- und Rückweg zur Strecke, ohne Verkehr. Filter für Typ, Ausrichtung und Grad gelten mit. „Navi“ öffnet die Route mit Zwischenstopp in Google Maps. OSRM ist ein kostenloser Demo-Dienst ohne Garantie, gedacht für wenige Abfragen.
+
 ## Google Drive einrichten (einmalig, kostenlos)
 
 Du brauchst ein Projekt in der Google Cloud Console (console.cloud.google.com):
@@ -53,6 +64,24 @@ Du brauchst ein Projekt in der Google Cloud Console (console.cloud.google.com):
    - Die Client-ID trägst du in der App ein. Eine Anmeldung gilt etwa eine Stunde, danach erscheint in der App ein Knopf zum erneuten Anmelden.
 
 API-Schlüssel und Client-ID sind keine Passwörter. Sie funktionieren nur von deiner Domain aus, und bei der Client-ID nur mit deinem Google-Konto. Trotzdem gehören sie nicht ins Repo, sondern werden nur in der App eingegeben.
+
+## Neue Topos aufnehmen
+
+1. PDF in deinen Topos-Ordner in Google Drive legen (Unterordner sind egal).
+2. In der App auf das Ordner-Symbol tippen, dann „Neue Topos aufnehmen“ → „Nach neuen Topos suchen“.
+3. Beim neuen PDF auf „Aufnehmen“ tippen. Die App liest es auf deinem Gerät aus: Koordinaten (Text, Links, QR-Codes), Kapitel und Routengrade. Das dauert je nach Führer Sekunden bis einige Minuten. Bei Drive wird das PDF dafür einmal geladen.
+4. Name, Art, Land und Lage prüfen, dann „Aufnehmen“.
+5. „Führerliste speichern“ und die neue `topos-index.json` in denselben Drive-Ordner legen. Danach zeigen alle Geräte den Führer, sobald du dort „Speichern & einlesen“ tippst. Liegt die Datei mehrfach im Ordner, nimmt die App die neueste.
+
+Ist das PDF nur eine andere Fassung eines vorhandenen Führers (z. B. komprimiert), wähle oben im Formular diesen Führer aus. Reine Scans ohne Text kommen als ein Punkt auf die Karte.
+
+## Text im Topo suchen
+
+Im geöffneten Topo auf die Lupe tippen (am PC: Strg+F). Die erste Suche liest das ganze PDF, danach ist der Text gespeichert und die Suche sofort fertig. Bei Scans hängt das Ergebnis davon ab, ob das PDF eine Texterkennung enthält.
+
+## CondiCaster
+
+„Wetter“ öffnet direkt die Seite des Gebiets, wenn ein Link bekannt ist (`cc` im Index oder von dir gemerkt). Sonst öffnet sich die Startseite und der Name liegt in der Zwischenablage. Mit „Link merken“ fügst du die Adresse einmal ein, sie bleibt auf deinem Gerät.
 
 ## Führerliste pflegen
 
@@ -73,4 +102,4 @@ Das Skript trägt die aktuellen Pfade ein und listet PDFs ohne Eintrag auf. Es s
 
 ## Lizenzen
 
-Leaflet (BSD-2), Leaflet.markercluster (MIT), PDF.js (Apache-2.0), Grundkarte: Natural Earth (gemeinfrei) über world-atlas (ISC). Karte © OpenStreetMap-Mitwirkende. Höhendaten: AWS Terrain Tiles / Mapzen (u. a. SRTM, EU-DEM © Europäische Union, Copernicus). Die Lizenztexte liegen in `vendor/`.
+Leaflet (BSD-2), Leaflet.markercluster (MIT), PDF.js (Apache-2.0), Grundkarte: Natural Earth (gemeinfrei) über world-atlas (ISC). Karte © OpenStreetMap-Mitwirkende. Routen: OSRM. Ortsliste: GeoNames (CC BY 4.0). QR-Codes: jsQR (Apache 2.0). Höhendaten: AWS Terrain Tiles / Mapzen (u. a. SRTM, EU-DEM © Europäische Union, Copernicus). Die Lizenztexte liegen in `vendor/`.

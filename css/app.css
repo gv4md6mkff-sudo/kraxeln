@@ -161,3 +161,43 @@ details summary{cursor:pointer;min-height:32px;display:flex;align-items:center}
 .bar2{position:relative;height:16px;border-radius:8px;background:#c9ced3;margin:10px 0 2px;overflow:hidden}.bar2 i{position:absolute;top:0;bottom:0;background:#f5b335}.bar2 u{position:absolute;top:0;bottom:0;width:2px;background:#1c1b19}
 .ticks{display:flex;justify-content:space-between;padding:0 calc(100%/17);font-size:11px;color:var(--mute);margin-bottom:4px}
 .sunb .row{margin-top:8px}.sunb a.btn{text-decoration:none}
+
+/* Schwierigkeiten */
+.gb{display:block;font:inherit;font-size:13px;color:#5b5548;background:none;border:0;padding:3px 0;text-align:left;margin-top:1px}
+button.gb{cursor:pointer;text-decoration:underline;text-decoration-color:#c9c2b3;text-underline-offset:3px;min-height:30px}
+.gb b{color:var(--ink);font-weight:600}
+.gbx{background:#f7f4ec;border-color:var(--line)}
+.gd{border:1px solid var(--line);border-radius:12px;padding:4px 12px 8px;margin-bottom:12px}.gd:not([open]){padding-bottom:4px}
+.gh{display:flex;align-items:flex-end;gap:3px;padding-top:4px}
+.gc{flex:1;max-width:44px;display:flex;flex-direction:column;align-items:center;font-size:12px;font-variant-numeric:tabular-nums}
+.gc em{font-style:normal;color:#5b5548;font-size:11px}.gc i{display:flex;width:100%;background:#4d6b78;border-radius:3px 3px 0 0;overflow:hidden}.gc u{display:block;width:100%;background:#9db4be}
+.gc.hit i{background:#c2187a}.gc.hit u{background:#e58abb}.gc span{margin-top:3px;font-weight:600}
+.gl{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:13px;margin:8px 0 4px;font-variant-numeric:tabular-nums}.gl .hit{color:#a01263}
+.gr3{gap:8px;margin:6px 0}.gr3 label{flex:1;font-size:13px;color:var(--mute)}
+#fpanel select{display:block;width:100%;height:44px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:16px;padding:0 8px;color:var(--ink)}
+/* Entlang der Route */
+.inl{display:flex;gap:8px;align-items:center;margin-top:4px}.inl input{margin:0!important;flex:1}.inl .btn{flex:none;min-height:44px}
+.rth{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:6px 8px}
+#list .fr{padding:0 8px}
+.rti{display:flex;align-items:center;gap:6px;border-top:1px solid #f0ebe0}.rti .it{flex:1}.rti .btn{flex:none}
+.dt{flex:none;font-weight:650;font-size:14px;color:#a01263;font-variant-numeric:tabular-nums}
+.rm{background:#fff;border:2px solid;border-radius:11px;font-size:12px;font-weight:650;text-align:center;line-height:18px;height:22px;color:var(--ink);box-shadow:0 1px 5px rgba(0,0,0,.3)}
+#fpanel{max-height:calc(100vh - 130px);overflow-y:auto}
+
+/* Textsuche im Topo */
+#vbar svg{width:18px;height:18px}
+#vwrap{position:relative;display:inline-block}
+#vhl{position:absolute;inset:0;overflow:hidden;pointer-events:none}#vhl i{position:absolute;background:#ffd400;mix-blend-mode:multiply;border-radius:2px;opacity:.75}#vhl i.on{background:#ff8a00;opacity:.9}
+#vfind{background:var(--ink);color:var(--paper);padding:0 8px 8px;border-top:1px solid #44413a}
+.vfr{display:flex;gap:6px;padding-top:8px}#vq{flex:1;height:42px;border:1px solid #55514a;border-radius:10px;background:#fff;color:var(--ink);padding:0 12px;font-size:16px}
+#vfind .ibtn{background:#33312c;border-color:#44413a;color:var(--paper);box-shadow:none;height:42px;min-width:42px}
+#vst{font-size:13px;color:#cfc8b8;padding:6px 4px 0}#vst:empty{display:none}
+#vres{max-height:42vh;overflow-y:auto;margin-top:6px}#vres button{display:flex;gap:10px;width:100%;text-align:left;font:inherit;font-size:14px;color:var(--paper);background:none;border:0;border-top:1px solid #3a372f;padding:10px 4px;cursor:pointer}
+#vres b{flex:none;min-width:52px;font-variant-numeric:tabular-nums}#vres span{color:#d9d3c4;overflow-wrap:anywhere}#vres mark{background:#ffd400;color:#1c1b19;border-radius:2px;padding:0 2px}
+.ccf{margin-top:6px}
+@media (max-width:430px){#vtitle{display:none}#vbar{justify-content:space-between}}
+
+/* Neue Topos */
+.nw{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #f0ebe0;font-size:14px}.nw span{flex:1;overflow-wrap:anywhere}.nw small{display:block;color:var(--mute);font-size:12px}
+#newList{margin:8px 0}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fld select{display:block;width:100%;height:44px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:16px;padding:0 8px;color:var(--ink)}

@@ -7,7 +7,7 @@
 <meta name="description" content="Persönlicher Kletterführer: Karte mit Gebieten, Topos aus dem eigenen Ordner.">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.googleusercontent.com; connect-src 'self' https://s3.amazonaws.com https://*.tile.openstreetmap.org https://www.googleapis.com https://accounts.google.com; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.googleusercontent.com; connect-src 'self' https://s3.amazonaws.com https://router.project-osrm.org https://nominatim.openstreetmap.org https://*.tile.openstreetmap.org https://www.googleapis.com https://accounts.google.com; script-src 'self' https://accounts.google.com/gsi/client; frame-src https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="theme-color" content="#1c1b19">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -29,7 +29,7 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
 </div>
 <div id="chips"></div>
-<div id="fpanel" hidden role="group" aria-label="Filter für Ausrichtung und Sonne"></div>
+<div id="fpanel" hidden role="group" aria-label="Filter und Routensuche"></div>
 <div id="banner" hidden></div>
 
 <div id="sheet">
@@ -73,6 +73,12 @@
     <input id="zipIn" type="file" accept=".zip,application/zip,application/x-zip-compressed" multiple hidden>
   </div>
 
+  <div id="newBox"><h4>Neue Topos aufnehmen</h4>
+  <p>Leg das PDF in deinen Drive-Ordner und tippe auf „Nach neuen Topos suchen“. Die App liest Koordinaten, Kapitel und Grade auf deinem Gerät aus.</p>
+  <div class="row"><button class="btn pri" id="btnNew">Nach neuen Topos suchen</button><label class="btn" for="newIn">PDF vom Gerät …</label><input id="newIn" type="file" accept="application/pdf,.pdf" hidden></div>
+  <div id="newList"></div>
+  <div class="note" id="expBox" hidden><div id="expTxt"></div>Speichere die erweiterte <code>topos-index.json</code> und leg sie in deinen Topos-Ordner, dann haben sie alle deine Geräte.<div class="row" style="margin-top:8px"><button class="btn pri" id="btnExp">Führerliste speichern</button></div></div></div>
+
   <h4>Offline auf diesem Gerät</h4>
   <div class="stat" id="stat">…</div>
   <div id="importLog"></div>
@@ -85,19 +91,25 @@
   </div>
 </div></div>
 
+<div class="ovl" id="addp"><div class="box" id="addBox"></div></div>
+
 <div class="ovl" id="dlg"><div class="box"><p id="dlgMsg"></p><div class="row" id="dlgBtns" style="justify-content:flex-end"></div></div></div>
 
 <div id="viewer" role="dialog" aria-label="PDF-Ansicht">
   <div id="vbar">
     <button class="ibtn" id="vClose" aria-label="Schließen">✕</button>
     <div id="vtitle"></div>
+    <button class="ibtn" id="vFind" aria-label="Im Topo suchen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg></button>
     <button class="ibtn" id="vPrev" aria-label="Vorige Seite">‹</button>
     <input id="vpg" inputmode="numeric" aria-label="Seite"><span id="vtot"></span>
     <button class="ibtn" id="vNext" aria-label="Nächste Seite">›</button>
     <button class="ibtn" id="vOut" aria-label="Verkleinern">−</button>
     <button class="ibtn" id="vIn" aria-label="Vergrößern">+</button>
   </div>
-  <div id="vscroll"><div id="vmsg"></div><canvas id="vcan"></canvas></div>
+  <div id="vfind" hidden><div class="vfr"><input id="vq" type="search" placeholder="Route, Sektor, Text …" aria-label="Text im Topo suchen" autocomplete="off" enterkeyhint="search">
+    <button class="ibtn" id="vfp" aria-label="Voriger Treffer">↑</button><button class="ibtn" id="vfn" aria-label="Nächster Treffer">↓</button><button class="ibtn" id="vfx" aria-label="Suche schließen">✕</button></div>
+    <div id="vst" role="status" aria-live="polite"></div><div id="vres"></div></div>
+  <div id="vscroll"><div id="vmsg"></div><div id="vwrap"><canvas id="vcan"></canvas><div id="vhl" aria-hidden="true"></div></div></div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 
