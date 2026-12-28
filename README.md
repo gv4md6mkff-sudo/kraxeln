@@ -34,6 +34,13 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 
 **Ohne Netz:** Die App selbst, die Offline-Topos und die Kartenausschnitte, die du schon angesehen hast, funktionieren weiter. Darunter liegt immer eine einfache Grundkarte mit Ländern und Grenzen.
 
+## Karte
+
+- **Fähnchen mit Buch** = ein ganzer Führer. Ein Tipp zeigt den Führer mit allen Klettergärten. Seine Punkte bleiben kräftig, die übrigen werden blass.
+- **Runder Punkt** = ein einzelner Klettergarten, sichtbar ab Zoomstufe 7. Ein Tipp öffnet nur diesen Klettergarten mit Topo-Seite, Graden, Ausrichtung und Sonne. Über den Knopf mit dem Führernamen kommst du zur Gesamtansicht.
+- Liegen mehrere Punkte fast aufeinander, kommt eine kurze Auswahlliste.
+- Schwarze Kreise mit Zahl fassen mehrere Führer zusammen. Ein Tipp zoomt hinein.
+
 ## Ausrichtung und Sonne
 
 Tippe oben auf „☀ Ausrichtung“. Du kannst nach Himmelsrichtungen filtern („Südseitig“, „Nordseitig“ oder einzeln) und nach Sonne oder Schatten zu einer Uhrzeit. Der Sonnenfilter arbeitet ab Zoomstufe 9 im sichtbaren Ausschnitt.

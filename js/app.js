@@ -231,15 +231,17 @@ fetch('vendor/basemap/ne50m.json').then(r=>r.json()).then(g => {
 }).catch(()=>{});
 const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:18,
   attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Höhen: AWS Terrain Tiles · Route: <a href="https://project-osrm.org" target="_blank" rel="noopener">OSRM</a>'}).addTo(map);
-const mkCluster = () => L.markerClusterGroup({showCoverageOnHover:false, maxClusterRadius:42});
+const mkCluster = () => L.markerClusterGroup({showCoverageOnHover:false, maxClusterRadius:z => z<9 ? 42 : 26});
 let cluster = mkCluster(); map.addLayer(cluster);
 const cragLayer = L.layerGroup();
 let favs = new Set(LS.get('favs', []));
 let typeOn = new Set(LS.get('types', Object.keys(TYP)));
 let onlyLocal = false, onlyFav = false;
+/* Führer = Fähnchen mit Buch, Klettergarten = runder Punkt. Das Fähnchen steht über der Stelle, damit der Punkt darunter frei bleibt. */
+const BOOK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 4C6.500 2.900 4 2.700 1.800 3.100v9C4 11.700 6.500 11.900 8 13c1.500-1.100 4-1.300 6.200-.9v-9C12 2.700 9.500 2.900 8 4zm0 0v9" fill="none" stroke="#fff" stroke-width="1.500" stroke-linejoin="round"/></svg>';
 function icon(g, sub){
-  const cl = 'mk'+(g.ueb&&!sub?' ueb':'')+(sub?' sub':'')+(favs.has(g.id)?' fav':''), s = sub?12:18;
-  return L.divIcon({className:'', html:`<div class="${cl}" style="background:${COL[g.t]}"></div>`, iconSize:[s,s], iconAnchor:[s/2,s/2]});
+  const cl = (sub?'mk sq':'mk pin')+(g.ueb&&!sub?' ueb':'')+(favs.has(g.id)?' fav':''), s = sub?14:26;
+  return L.divIcon({className:'', html:`<div class="${cl}" style="background:${COL[g.t]};color:${COL[g.t]}">${sub?'':BOOK}</div>`, iconSize:[s,s], iconAnchor:sub?[7,7]:[13,36]});
 }
 
 /* ---------- Filter & Liste ---------- */
@@ -427,7 +429,7 @@ function rtDraw(fit){ routeLayer.clearLayers(); if(!RT) return; const ll = RT.ln
   if(fit) map.fitBounds(pl.getBounds(), {paddingTopLeft:[30,120], paddingBottomRight:[30, innerHeight*.4], animate:false});
   const used = [];   // kleinster Umweg zuerst beschriftet; was sich überlappen würde, wird ein Punkt
   rtList().sort((x,y) => x.det-y.det).forEach(x => { const m = x.m, q = map.latLngToLayerPoint(m.p), full = !used.some(u => Math.abs(u.x-q.x)<46 && Math.abs(u.y-q.y)<26); if(full) used.push(q);
-    L.marker(m.p, {icon:L.divIcon({className:'', html:full ? `<div class="rm" style="border-color:${COL[m.g.t]}">+${Math.round(x.det)}′</div>` : `<div class="mk sub" style="background:${COL[m.g.t]}"></div>`, iconSize:full?[42,22]:[12,12], iconAnchor:full?[21,11]:[6,6]}), title:m.k?m.k.n:m.g.n, zIndexOffset:full?500:0}).on('click', () => openDetail(m.g,false,m.i)).addTo(routeLayer); });
+    L.marker(m.p, {icon:L.divIcon({className:'', html:full ? `<div class="rm" style="border-color:${COL[m.g.t]}">+${Math.round(x.det)}′</div>` : `<div class="mk sub" style="background:${COL[m.g.t]}"></div>`, iconSize:full?[42,22]:[12,12], iconAnchor:full?[21,11]:[6,6]}), title:m.k?m.k.n:m.g.n, zIndexOffset:full?500:0}).on('click', () => m.i==null ? openDetail(m.g) : openCrag(m.g,m.i)).addTo(routeLayer); });
 }
 map.on('zoomend', () => { if(RT) rtDraw(false); });
 function rtHtml(){ const L_ = rtList(), gm = m => 'https://www.google.com/maps/dir/?' + new URLSearchParams({api:'1', origin:RT.A.p.join(','), destination:RT.B.p.join(','), waypoints:m.r.join(',')});
@@ -509,34 +511,48 @@ function render(fit){
   const ms = [];
   visible.forEach(g => {
     const pts = (!g.k.length || g.ueb) ? g.p : g.p.slice(0,1);
-    pts.forEach((pt,i) => { const m = L.marker(pt, {icon:icon(g,i>0), title:g.n}); m.on('click', () => openDetail(g)); ms.push(m); });
+    pts.forEach((pt,i) => { const m = L.marker(pt, {icon:icon(g,i>0), title:g.n+(g.k.length?` – Führer mit ${g.k.length} Klettergärten`:'')}); m.on('click', () => { openDetail(g); showGuide(g); }); ms.push(m); });
   });
   cluster.addLayers(ms); drawCrags(); renderList();
   if(fit && visible.length){ const pts = visible.flatMap(g => g.k.length ? g.k.map(k=>k.p) : g.p);
     map.fitBounds(L.latLngBounds(pts), {padding:[40,40], maxZoom:11}); }
 }
-const cragCanvas = L.canvas({padding:.3});
-/* Klettergärten im sichtbaren Ausschnitt. Gleiche Koordinate = ein Punkt mit mehreren Namen. */
+const cragCanvas = L.canvas({padding:.3}), selLayer = L.layerGroup().addTo(map);
+let sel = null, dots = [];   // sel = {g} ganzer Führer oder {g,i} einzelner Klettergarten; dots = gezeichnete Punkte
+const kKey = (g,k) => g.t+k.p.join();
+/* Klettergärten im sichtbaren Ausschnitt. Gleiche Koordinate = ein Punkt mit mehreren Namen. Die Punkte des gewählten Führers sind auf jeder Zoomstufe da. */
 function drawCrags(){
-  cragLayer.clearLayers();
-  if(RT && map.getZoom()<11){ if(map.hasLayer(cluster)) map.removeLayer(cluster); return; }   // auf der Route zählen erst mal nur die Treffer
-  if(map.getZoom() < 9){ if(!map.hasLayer(cluster)) map.addLayer(cluster); if(map.hasLayer(cragLayer)) map.removeLayer(cragLayer); sunNote(); return; }
+  cragLayer.clearLayers(); selLayer.clearLayers(); dots = [];
+  const z = map.getZoom(), hideG = RT ? true : !!sunMode && z>=9, all = RT ? z>=11 : z >= (sunMode ? 9 : 7), whole = sel && sel.i==null ? sel.g : null;
+  if(hideG === map.hasLayer(cluster)) hideG ? map.removeLayer(cluster) : map.addLayer(cluster);
   if(!map.hasLayer(cragLayer)) map.addLayer(cragLayer);
   const bb = map.getBounds().pad(.05), pos = new Map(), need = [];
-  const hideG = !!sunMode || !!RT; if(hideG && map.hasLayer(cluster)) map.removeLayer(cluster); if(!hideG && !map.hasLayer(cluster)) map.addLayer(cluster);
   // Bouldergebiete zählen mit ihrem Hauptpunkt mit, sobald nach Sonne gefiltert wird
-  visible.forEach(g => (sunMode && g.t==='B' && !g.ueb ? [...g.k, {n:g.n, p:g.p[0], a:g.a, gr:g.gr, q:'', main:true}] : g.k).forEach((k,i) => {
+  const from = all ? visible.filter(g => g!==whole) : []; if(whole) from.push(whole);
+  from.forEach(g => (all && sunMode && g.t==='B' && !g.ueb ? [...g.k, {n:g.n, p:g.p[0], a:g.a, gr:g.gr, q:'', main:true}] : g.k).forEach((k,i) => {
     if(!bb.contains(k.p)) return;
-    if((sunMode || (dirOn.size && !k.a.length)) && !terr.has(tkey(k.p))) { if(!terrFail.has(tkey(k.p))) need.push(k.p); return; }
-    if(!kOk(k) || !kSun(g,k)) return;
-    const key = g.t+k.p.join(); if(!pos.has(key)) pos.set(key, []); pos.get(key).push({g,k,i}); }));
-  pos.forEach(L_ => { const {g,k,i} = L_[0], rough = k.q==='ort' || k.q==='ref';
-    const c = L.circleMarker(k.p, {renderer:cragCanvas, radius:k.sub?4:6, color:rough?COL[g.t]:'#fff', weight:rough?2:1.5, fillColor:rough?'#fff':COL[g.t], fillOpacity:.95});
-    const names = [...new Set(L_.map(x => x.k.n + (x.k.a.length ? ' · '+aTxt(x.k.a) : '')))];
-    c.bindTooltip(names.slice(0,4).map(esc).join('<br>') + (names.length>4 ? `<br>+ ${names.length-4} weitere` : '') + (k.gr.length ? `<br>${grMin ? `${grSum(k.gr,grLo,grHi)}× ${grRange()}` : `${nR(grSum(k.gr),g)}, ${esc(k.gr[0].g)}–${esc(k.gr[k.gr.length-1].g)}`}` : '') + (rough ? '<br><i>ungefähre Lage</i>' : k.q==='park' ? '<br><i>Parkplatz</i>' : ''), {className:'cl', direction:'top', offset:[0,-4]});
-    c.on('click', () => openDetail(g,false,k.main?null:i)); cragLayer.addLayer(c); });
-  sunNote(pos.size);
+    if(all && sunMode && !terr.has(tkey(k.p))) { if(!terrFail.has(tkey(k.p))) need.push(k.p); return; }
+    if(!kOk(k) || all && !kSun(g,k)) return;
+    const key = kKey(g,k); if(!pos.has(key)) pos.set(key, []); pos.get(key).push({g,k,i}); }));
+  const base = z<9 ? 4 : z<11 ? 5 : 6;
+  pos.forEach(L_ => { const own = whole && L_.some(x => x.g===whole), {g,k} = L_[0], rough = k.q==='ort' || k.q==='ref', dim = whole && !own;
+    const c = L.circleMarker(k.p, {renderer:cragCanvas, bubblingMouseEvents:false, radius:own?Math.max(6,base):k.sub?base-1:base, color:rough?COL[g.t]:'#fff', opacity:dim?.4:1, weight:rough?2:1.5, fillColor:rough?'#fff':COL[g.t], fillOpacity:dim?.3:.95});
+    c.bindTooltip(() => { const names = [...new Set(L_.map(x => x.k.n + (x.k.a.length ? ' · '+aTxt(x.k.a) : '')))];
+      return names.slice(0,4).map(esc).join('<br>') + (names.length>4 ? `<br>+ ${names.length-4} weitere` : '') + (k.gr.length ? `<br>${grMin ? `${grSum(k.gr,grLo,grHi)}× ${grRange()}` : `${nR(grSum(k.gr),g)}, ${esc(k.gr[0].g)}–${esc(k.gr[k.gr.length-1].g)}`}` : '') + (rough ? '<br><i>ungefähre Lage</i>' : k.q==='park' ? '<br><i>Parkplatz</i>' : ''); }, {className:'cl', direction:'top', offset:[0,-4]});
+    c.on('click', e => pick(e.containerPoint)); cragLayer.addLayer(c); dots.push({p:k.p, L_}); });
+  if(sel && sel.i!=null){ const k = sel.g.k[sel.i];
+    L.circleMarker(k.p, {radius:15, color:'#1c1b19', weight:3, fill:false, interactive:false}).addTo(selLayer);
+    L.circleMarker(k.p, {radius:8, color:'#fff', weight:2, fillColor:COL[sel.g.t], fillOpacity:1, interactive:false}).addTo(selLayer); }
+  if(!RT || all) sunNote(pos.size);
   if(need.length) loadTerrain(need);
+}
+/* Tipp auf die Karte: der nächste Punkt gewinnt, auch wenn der Finger knapp daneben liegt. Liegen mehrere fast aufeinander, kommt eine Auswahl. */
+function pick(pt){
+  const near = dots.map(d => ({...d, d:map.latLngToContainerPoint(d.p).distanceTo(pt)})).filter(d => d.d<=22).sort((a,b) => a.d-b.d);
+  if(!near.length) return closeDetail();
+  const hit = near.filter(d => d.d <= near[0].d+4).flatMap(d => d.L_);
+  if(hit.length===1) return openCrag(hit[0].g, hit[0].i);
+  openPick(hit, near[0].p);
 }
 map.on('moveend', drawCrags);
 function renderList(){
@@ -583,23 +599,52 @@ function filterDetail(g, q){
   const cb = $('#cragBox'); if(cb) cb.hidden = w.length>0 && !g.k.some(k => ok(k.n));
   const sb = $('#secBox'); if(sb){ sb.hidden = w.length>0 && !g.s.some(x => ok(x.n)) && g.k.some(k => ok(k.n)); $('#secL').innerHTML = secRows(g, q); }
 }
+const cragRow = (g, k, i, hl, one) => `<div class="crag ${hl?'hl':''}" id="crag${i}">
+      <span class="cn">${one ? '' : `<button class="ck" data-crag="${i}">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${qTxt(k)}</button>`}${k.a.length?aBadge(k.a,false,k.aw):`<span id="est${i}">${eBadge(k)}</span>`}${grBadge(k,g,i)}</span>
+      ${one ? '' : `<button class="btn sm" data-sun="${i}" aria-label="Sonne und Route für ${esc(k.n)}">☀</button><button class="btn sm" data-fly="${i}">Karte</button>
+      ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}`}</div>`;
+const qTxt = k => k.q==='ort'||k.q==='ref' ? ' <small>· ungefähre Lage</small>' : k.q==='park' ? ' <small>· Parkplatz</small>' : '';
+const fileHtml = (g, f, fi, pg) => { const off = isOffline(f), k = fkey(f);
+    return `<div class="file">${f.lbl?`<div style="font-weight:600;font-size:14px;margin-bottom:2px">${esc(f.lbl)}</div>`:''}
+      <div class="fn">${esc(f.path||f.name)}${f.mb?' · '+f.mb+' MB':''}${off?' · <b>offline gespeichert</b>':''}</div><div class="row">
+      ${canOpen(f) ? `<button class="btn ok" data-view="${fi}" data-pg="${pg||1}">${pg?`Topo öffnen, S. ${pg}`:'Öffnen'}${!off&&gdCan(f)?' (Drive)':''}</button>` : ''}
+      ${!off && (gdCan(f)||dirOk) ? `<button class="btn" data-save="${fi}">Offline speichern</button>` : ''}
+      ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
+      ${off && !pg ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; };
+let redo = () => {}, picked = [];
+function showDetail(s, again){ sel = s; redo = again; $('#detail').classList.add('open'); $('#detail').scrollTop = 0; $('#dBody').scrollTop = 0; drawCrags(); }
+function closeDetail(){ const o = $('#detail').classList.contains('open'); $('#detail').classList.remove('open'); if(o || sel){ sel = null; drawCrags(); } }
+/* freie Kartenfläche über der Detailansicht */
+const sheetH = () => { const d = $('#detail'); return d.offsetWidth > innerWidth*.7 ? d.offsetHeight : 0; };
+function keepSeen(p){ const q = map.latLngToContainerPoint(p), top = 130, bot = innerHeight - sheetH() - 30; if(q.y<top || q.y>bot || q.x<20 || q.x>innerWidth-20) map.panBy([q.x-innerWidth/2, q.y-(top+Math.max(bot,top))/2]); }
+/* Tipp auf ein Führer-Fähnchen: Karte so legen, dass man seine Klettergärten überblickt. Sind sie schon gut zu sehen, bleibt sie stehen. */
+function showGuide(g){ if(!g.k.length) return; const h = sheetH(), bb = L.latLngBounds(g.k.map(k => k.p)), n = g.k.filter(k => { const q = map.latLngToContainerPoint(k.p); return q.x>0 && q.x<innerWidth && q.y>110 && q.y<innerHeight-h; }).length;
+  if(n < g.k.length*.8 || map.getBoundsZoom(bb, false, L.point(60, 150+h)) > map.getZoom()) map.fitBounds(bb, {paddingTopLeft:[30,130], paddingBottomRight:[30,h+20], maxZoom:12}); }
+/* Ein einzelner Klettergarten */
+function openCrag(g, i, fly){
+  const k = g.k[i]; if(!k) return openDetail(g); cur = g; const f = g.f[k.fi];
+  $('#dBody').innerHTML = `<h3>${esc(k.n)}</h3><div class="meta">Klettergarten${qTxt(k)} · ${esc([g.r, landName(g.c)].filter(Boolean).join(' · '))}</div>
+    <button class="btn all" data-all><span class="sw" style="background:${COL[g.t]}"></span><span>${esc(g.n)}${g.k.length>1?`<small>Alle ${g.k.length} Klettergärten im Führer</small>`:'<small>Zum Führer</small>'}</span><b aria-hidden="true">›</b></button>
+    ${f ? fileHtml(g,f,k.fi,k.pg) : ''}${cragRow(g,k,i,false,true)}`;
+  showDetail({g,i}, () => openCrag(g,i)); openSun(i); openGr(i); estOne(k,i);
+  if(fly) map.setView(k.p, Math.max(map.getZoom(),13), {animate:false}); keepSeen(k.p);
+}
+async function estOne(k, i){ if(!canEst(k) || terr.has(tkey(k.p))) return; try { terr.set(tkey(k.p), await terrainAt(k.p)); } catch(e){ return; } if(cur && cur.k[i]===k){ const el = $('#est'+i); if(el) el.innerHTML = eBadge(k); } }
+/* Mehrere Klettergärten auf (fast) derselben Stelle */
+function openPick(hit, p){
+  picked = [...new Map(hit.map(x => [x.g.id+'|'+x.i, x])).values()]; const more = new Set(picked.map(x => x.k.p.join())).size > 1 && map.getZoom()<17;
+  cur = picked[0].g;
+  $('#dBody').innerHTML = `<h3>${picked.length} Klettergärten hier</h3><div class="meta">Tippe auf einen, um ihn auszuwählen.</div>${more?'<button class="btn sm" data-near>Näher heran</button>':''}<div class="pks">` +
+    picked.slice(0,60).map((x,n) => `<button class="pk" data-pick="${n}"><span class="sw" style="background:${COL[x.g.t]}"></span><span class="tx"><b>${esc(x.k.n)}</b><small>${esc(x.g.n)}${x.k.pg?' · S. '+esc(x.k.pg):''}${x.k.gr.length?` · ${nR(grSum(x.k.gr),x.g)} ${esc(x.k.gr[0].g)}–${esc(x.k.gr[x.k.gr.length-1].g)}`:''}</small></span>${aBadge(x.k.a,false,x.k.aw)}</button>`).join('') + (picked.length>60?`<p class="hint">+ ${picked.length-60} weitere. Geh näher heran.</p>`:'') + '</div>';
+  picked.at = p; showDetail(null, () => openPick(hit,p)); keepSeen(p);
+}
 const byId = id => DATA.find(g => String(g.id) === String(id));
-function openDetail(g, fly, ci){
+function openDetail(g, fly){
   cur = g;
   if(fly){ const pts = g.k.length ? g.k.map(k=>k.p) : g.p;
     pts.length>1 ? map.fitBounds(L.latLngBounds(pts), {padding:[60,60], maxZoom:12}) : map.setView(pts[0], Math.max(map.getZoom(),10)); }
-  if(ci != null) map.setView(g.k[ci].p, Math.max(map.getZoom(),13));
-  const files = g.f.map((f,fi) => { const off = isOffline(f), k = fkey(f);
-    return `<div class="file">${f.lbl?`<div style="font-weight:600;font-size:14px;margin-bottom:2px">${esc(f.lbl)}</div>`:''}
-      <div class="fn">${esc(f.path||f.name)}${f.mb?' · '+f.mb+' MB':''}${off?' · <b>offline gespeichert</b>':''}</div><div class="row">
-      ${canOpen(f) ? `<button class="btn ok" data-view="${fi}" data-pg="1">Öffnen${!off&&gdCan(f)?' (Drive)':''}</button>` : ''}
-      ${!off && (gdCan(f)||dirOk) ? `<button class="btn" data-save="${fi}">Offline speichern</button>` : ''}
-      ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
-      ${off ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; }).join('');
-  const crags = g.k.length ? `<div id="cragBox"><h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
-      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${k.q==='ort'||k.q==='ref'?' <small>· ungefähre Lage</small>':k.q==='park'?' <small>· Parkplatz</small>':''}${k.a.length?aBadge(k.a,false,k.aw):`<span id="est${i}">${eBadge(k)}</span>`}${grBadge(k,g,i)}</span>
-      <button class="btn sm" data-sun="${i}" aria-label="Sonne und Route für ${esc(k.n)}">☀</button><button class="btn sm" data-fly="${i}">Karte</button>
-      ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') + '</div>' : '';
+  const files = g.f.map((f,fi) => fileHtml(g,f,fi)).join('');
+  const crags = g.k.length ? `<div id="cragBox"><h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => cragRow(g,k,i,false)).join('') + '</div>' : '';
   $('#dBody').innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px">
       <button class="star ${favs.has(g.id)?'on':''}" id="dStar" aria-label="Favorit">★</button><h3>${esc(g.n)}</h3></div>
     <div class="meta">${[g.r, landName(g.c), g.y?'Ausgabe '+g.y:''].filter(Boolean).map(esc).join(' · ')}</div>
@@ -607,40 +652,42 @@ function openDetail(g, fly, ci){
       ${g.k.length?'<span class="tag">Klettergärten mit Koordinaten aus dem PDF</span>':`<span class="tag">${esc(SRC[g.src]||'')}</span>`}</div>
     ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${g.a.length||g.sun?`<div class="note">${g.a.length?aBadge(g.a, g.aq==='hang')+' ':''}${esc(g.sun)}</div>`:''}${!g.ueb&&(g.t==='B'||!g.k.length)?'<div class="sunb" id="gSun"></div>':''}${g.gr.length?`<details class="gd" ${g.ueb||g.k.length>1?'':'open'}><summary><b>Schwierigkeiten</b>&nbsp;· ${g.gq?'ca. ':''}${nR(grSum(g.gr),g)} im Führer</summary>${grBox(g,g)}</details>`:''}${files}${findHtml(g)}${crags}${secHtml(g)}`;
   const si = $('#secQ'); if(si){ const own = norm(g.n+' '+g.r), w = norm($('#q').value).split(/\s+/).filter(x => x && !own.includes(x));
-    if(ci==null && w.length && [...g.k,...g.s].some(x => w.every(y => norm(x.n).includes(y)))) si.value = w.join(' ');
+    if(w.length && [...g.k,...g.s].some(x => w.every(y => norm(x.n).includes(y)))) si.value = w.join(' ');
     si.oninput = () => filterDetail(g, si.value); }
   filterDetail(g, si ? si.value : '');
-  $('#detail').classList.add('open');
+  showDetail({g}, () => openDetail(g));
   if($('#gSun')) sunBox($('#gSun'), g, g.p[0], g.a, g.pk, g.n.replace(/\s*\b(Boulder(n|ing)?|Bloc)\b\s*/gi,' ').trim());
-  if(ci != null){ openSun(ci); openGr(ci); }
   estLoad(g);
-  if(ci != null) setTimeout(() => $('#crag'+ci)?.scrollIntoView({block:'center'}), 300);
 }
 function openGr(i, toggle){ const row = $('#crag'+i), k = cur.k[i]; if(!row || !k.gr.length) return; const o = $('#gr_'+i); if(o){ if(toggle) o.remove(); return; }
   const d = document.createElement('div'); d.className = 'sunb gbx'; d.id = 'gr_'+i; row.after(d); d.innerHTML = grBox(k, cur); }
 function openSun(i, toggle){ const row = $('#crag'+i); if(!row) return; const o = $('#sun_'+i);
   if(o){ if(toggle) o.remove(); return; }
   const d = document.createElement('div'); d.className = 'sunb'; d.id = 'sun_'+i; ($('#gr_'+i) || row).after(d); sunBox(d, cur, cur.k[i].p, cur.k[i].a, cur.k[i].pk, cur.k[i].n); }
-$('#dClose').onclick = () => $('#detail').classList.remove('open');
-map.on('click', () => $('#detail').classList.remove('open'));
+$('#dClose').onclick = closeDetail;
+map.on('click', e => pick(e.containerPoint));
 $('#list').addEventListener('click', e => {
   if(e.target.closest('[data-rx]')){ rtClear(); return; } const rs = e.target.closest('[data-rs]'); if(rs){ rtSort = rs.dataset.rs; renderList(); return; }
-  const ri = e.target.closest('[data-ri]'); if(ri){ const m = RT.hits[+ri.dataset.ri].m; openDetail(m.g, m.i==null, m.i); setSheet('min'); return; } if(e.target.closest('a')) return;
+  const ri = e.target.closest('[data-ri]'); if(ri){ const m = RT.hits[+ri.dataset.ri].m; m.i==null ? openDetail(m.g, true) : openCrag(m.g, m.i, true); setSheet('min'); return; } if(e.target.closest('a')) return;
   const it = e.target.closest('.it'); if(it){ openDetail(byId(it.dataset.id), true); setSheet('min'); } });
 $('#dBody').addEventListener('click', async e => {
-  if(e.target.id==='dStar'){ favs.has(cur.id)?favs.delete(cur.id):favs.add(cur.id); LS.set('favs',[...favs]); render(false); openDetail(cur); return; }
-  const fl = e.target.closest('[data-fly]'); if(fl){ map.setView(cur.k[+fl.dataset.fly].p, 14); return; }
+  if(e.target.id==='dStar'){ favs.has(cur.id)?favs.delete(cur.id):favs.add(cur.id); LS.set('favs',[...favs]); render(false); redo(); return; }
+  if(e.target.closest('[data-all]')){ const g = cur; openDetail(g); showGuide(g); return; }
+  const pk = e.target.closest('[data-pick]'); if(pk){ const x = picked[+pk.dataset.pick]; openCrag(x.g, x.i); return; }
+  if(e.target.closest('[data-near]')){ const p = picked.at; closeDetail(); map.setView(p, Math.min(18, map.getZoom()+2)); return; }
+  const ck = e.target.closest('[data-crag]'); if(ck){ openCrag(cur, +ck.dataset.crag, true); return; }
+  const fl = e.target.closest('[data-fly]'); if(fl){ map.setView(cur.k[+fl.dataset.fly].p, 14, {animate:false}); openCrag(cur, +fl.dataset.fly); return; }
   const gb = e.target.closest('[data-gr]'); if(gb){ openGr(+gb.dataset.gr, true); return; }
   const su = e.target.closest('[data-sun]'); if(su){ openSun(+su.dataset.sun, true); return; }
   const v = e.target.closest('[data-view]'); if(v){ openViewer(cur, +v.dataset.view, +v.dataset.pg); return; }
-  const sv = e.target.closest('[data-save]'); if(sv){ await saveOffline(cur.f[+sv.dataset.save]); openDetail(cur); return; }
-  const d = e.target.closest('[data-del]'); if(d){ await dbDel('pdf', d.dataset.del); await refreshOffline(); openDetail(cur); toast('Offline-Kopie entfernt'); }
+  const sv = e.target.closest('[data-save]'); if(sv){ await saveOffline(cur.f[+sv.dataset.save]); redo(); return; }
+  const d = e.target.closest('[data-del]'); if(d){ await dbDel('pdf', d.dataset.del); await refreshOffline(); redo(); toast('Offline-Kopie entfernt'); }
 });
 $('#dBody').addEventListener('change', async e => {
   const inp = e.target.closest('[data-add]'); if(!inp || !inp.files[0]) return;
   const key = inp.dataset.add, file = inp.files[0], want = ALLFILES.get(key).f.name;
   if(norm(file.name)!==norm(want) && await ask(`Die gewählte Datei heißt „${file.name}“, erwartet war „${want}“. Trotzdem diesem Führer zuordnen?`, ['Abbrechen','Zuordnen'])!==1) return;
-  try { await storeBlob(key, file); await refreshOffline(); openDetail(cur); toast('Offline gespeichert'); } catch(err){ toast('Speichern fehlgeschlagen – evtl. ist der Speicher voll'); }
+  try { await storeBlob(key, file); await refreshOffline(); redo(); toast('Offline gespeichert'); } catch(err){ toast('Speichern fehlgeschlagen – evtl. ist der Speicher voll'); }
 });
 async function storeBlob(key, blob){ if(!db) throw new Error('kein Speicher'); await dbPut('pdf', key, blob.type==='application/pdf' ? blob : new Blob([blob], {type:'application/pdf'})); }
 async function saveOffline(f){
