@@ -43,6 +43,8 @@
   <h3>Meine Topos</h3>
   <p>Die Topos bleiben bei dir. Diese Seite lädt nichts hoch und speichert nichts auf einem Server.</p>
 
+  <div class="hlp"><button class="btn" id="btnLeg">Legende</button><button class="btn" id="btnTour">Rundgang starten</button><span class="hint">Freiwillig: Im Rundgang probierst du die Funktionen an deiner Karte aus.</span></div>
+
   <h4>1 · Google Drive <span class="hint">(Standard)</span></h4>
   <p>Link(s) zu deinen Topos-Ordnern in Google Drive, einer pro Zeile. Links und Schlüssel werden <b>nur auf diesem Gerät</b> gespeichert und stehen nicht im Code. Die App lädt jeweils nur die Seiten, die du ansiehst.</p>
   <label class="fld">Ordner-Link(s)<textarea id="gdLinks" rows="2" placeholder="https://drive.google.com/drive/folders/…" autocomplete="off" spellcheck="false"></textarea></label>
@@ -90,6 +92,11 @@
     <button class="btn pri" id="pClose">Fertig</button>
   </div>
 </div></div>
+
+<div class="ovl" id="legp"><div class="box" role="dialog" aria-label="Legende"><h3>Legende</h3><div id="legBox"></div>
+  <div class="row legf"><button class="btn" id="legTour">Rundgang starten</button><button class="btn pri" id="legClose">Fertig</button></div></div></div>
+<div id="tspot" hidden></div>
+<div id="tour" role="dialog" aria-label="Rundgang" hidden></div>
 
 <div class="ovl" id="addp"><div class="box" id="addBox"></div></div>
 

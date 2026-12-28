@@ -34,6 +34,10 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 
 **Ohne Netz:** Die App selbst, die Offline-Topos und die Kartenausschnitte, die du schon angesehen hast, funktionieren weiter. Darunter liegt immer eine einfache Grundkarte mit Ländern und Grenzen.
 
+## Hilfe in der App
+
+Hinter dem Ordner-Symbol oben rechts stehen „Legende“ und „Rundgang starten“. Der Rundgang startet nie von selbst. Er lässt dich die Funktionen an deiner eigenen Karte ausprobieren und stellt danach Filter und Kartenausschnitt wieder her.
+
 ## Karte
 
 - **Fähnchen mit Buch** = ein ganzer Führer. Ein Tipp zeigt den Führer mit allen Klettergärten. Seine Punkte bleiben kräftig, die übrigen werden blass.

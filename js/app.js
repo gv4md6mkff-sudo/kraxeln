@@ -454,7 +454,7 @@ $('#fpanel').addEventListener('keydown', e => { if(e.key==='Enter' && e.target.i
 let fMode = 'asp';
 function drawPanel(){ fMode==='gr' ? drawGrade() : fMode==='rt' ? drawRoute() : drawFilter(); }
 function sunNote(n){ if(fMode!=='asp') return; const e = $('#fNote'); if(!e || $('#fpanel').hidden) return;
-  e.textContent = (!n && terrErr) || (sunMode && map.getZoom()<9 ? 'Zoome weiter hinein: Sonne und Schatten werden für den sichtbaren Ausschnitt berechnet.' : (dirOn.size||sunMode) && map.getZoom()>=9 ? `${n||0} passende Punkte im Ausschnitt` : 'Ausrichtung aus den Führern. Wo sie fehlt, zählt die Hangrichtung.'); }
+  e.textContent = (!n && terrErr) || (sunMode && map.getZoom()<9 ? 'Zoome weiter hinein: Sonne und Schatten werden für den sichtbaren Ausschnitt berechnet.' : (dirOn.size||sunMode) && map.getZoom()>=9 ? `${n||0} passende Punkte im Ausschnitt` : 'Gebiete ohne bekannte Ausrichtung blendet der Filter aus.'); }
 function drawFilter(){
   const b = d => `<button class="dbtn ${dirOn.has(d)?'on':''}" data-d="${d}" aria-pressed="${dirOn.has(d)}">${DE[d]}</button>`;
   $('#fpanel').innerHTML = `<div class="fr"><b>Ausrichtung</b><button class="lnk" data-p="S">Südseitig</button><button class="lnk" data-p="N">Nordseitig</button><button class="lnk" data-p="">Alle</button></div>
@@ -987,7 +987,83 @@ async function updStat(){
   $('#offList').innerHTML = [...offline].map(k => { const x = ALLFILES.get(k); return `<li>${esc(x ? x.g.n+': '+x.f.name : k)}</li>`; }).join('') || '<li>Noch keine.</li>';
 }
 function openPanel(){ $('#panel').classList.add('open'); updNew(); updGdStat(); updDirStat(); updStat(); }
-$('#btnLib').onclick = openPanel;
+/* ---------- Legende und Rundgang (beides startet nur auf Tippen) ---------- */
+function legend(){
+  const pt = st => `<span class="ld" style="${st}"></span>`, r = (sym, t, d) => `<div class="lr"><span class="ls">${sym}</span><span><b>${t}</b>${d?`<small>${d}</small>`:''}</span></div>`;
+  const pin = (cl, c) => `<span class="mk pin ${cl}" style="background:${COL[c]};color:${COL[c]}">${BOOK}</span>`, dot = c => pt(`background:${COL[c]}`);
+  const bar = (h, hit) => `<i style="height:${h}px;background:${hit?'#c2187a':'#4d6b78'}"></i>`;
+  $('#legBox').innerHTML = `<h4>Auf der Karte</h4>` +
+    r(pin('','S'), 'Ganzer Führer', 'Tippen zeigt alle Klettergärten dieses Führers. Die Punkte der anderen werden blass.') +
+    r(pin('ueb','A'), 'Überregionaler Führer', 'Gestrichelter Rand: deckt mehrere Regionen ab.') +
+    r(pin('fav','B'), 'Favorit', 'Goldener Rand. Setzen mit dem Stern im Führer.') +
+    r(`<span class="mk sq" style="background:${COL.B}"></span>`, 'Weiteres Gebiet eines Führers', 'Öffnet ebenfalls den ganzen Führer.') +
+    r('<span class="lc">5</span>', 'Mehrere Führer', 'Tippen zoomt hinein.') +
+    r(dot('S'), 'Einzelner Klettergarten', 'Tippen öffnet nur diesen. Sichtbar, sobald du etwas hineinzoomst.') +
+    r(pt(`background:#fff;border-color:${COL.S};box-shadow:none`), 'Klettergarten, ungefähre Lage', 'Der Führer nennt keine genaue Koordinate.') +
+    r(`<span class="lsel">${dot('S')}</span>`, 'Ausgewählter Klettergarten') +
+    r('<span class="me"><i></i></span>', 'Dein Standort') +
+    r(`<span class="rm" style="border-color:${COL.S}">+12′</span>`, 'Treffer entlang der Route', 'Umweg in Minuten.') +
+    `<h4>Farben</h4><div class="lcol">${Object.entries(TYP).map(([k,v]) => `<span>${dot(k)}${v}</span>`).join('')}</div><p class="hint">Oben auf der Karte kannst du jede Farbe ein- und ausblenden.</p><h4>Im Klettergarten</h4>` +
+    r(compass(['S','SW'],30), 'Ausrichtung der Wand', 'Hier Süd und Südwest. „Web“ dahinter: Angabe aus dem Internet statt aus dem Führer.') +
+    r(compass(['S'],30,true), '≈ Geschätzte Ausrichtung', 'Nur die Hangrichtung, oft ungenau. Der Filter nutzt sie nicht.') +
+    r(`<span class="lb">${bar(10)}${bar(20)}${bar(26,1)}${bar(14)}</span>`, 'Routen je Grad', '6b enthält auch 6b+. Pink: passt zu deinem Gradfilter. „ca.“: aus einem Scan gezählt.') +
+    r('<span class="lsun"><i></i><u></u></span>', 'Sonne im Tagesverlauf', 'Gelb: Sonne. Grau: Schatten. Strich: jetzt.') +
+    r('<span class="btn sm">Topo</span>', 'Topo öffnen', 'Springt direkt auf die richtige Seite im PDF.');
+  $('#legp').classList.add('open'); $('#legp .box').scrollTop = 0;
+}
+let T = null;   // laufender Rundgang
+/* Beispiel aus den eigenen Daten: ein Klettergarten mit Ausrichtung und Graden, der frei steht und sich gut treffen lässt */
+function tourPick(){
+  const all = DATA.flatMap(g => g.k.map(k => k.p)); let best = null;
+  const C = DATA.filter(g => !g.ueb && !g.gq && g.k.length>=5 && g.k.length<=160).flatMap(g => g.k.map((k,i) => ({g,k,i})).filter(x => x.k.a.length && x.k.gr.length>2 && x.k.pg && !x.k.q && /^[\p{L}' .-]{4,22}$/u.test(x.k.n) && !/^bei /.test(x.k.n)));
+  const cand = C.length ? C : DATA.flatMap(g => g.k.map((k,i) => ({g,k,i}))); const step = Math.max(1, Math.floor(cand.length/250));
+  for(let n=0; n<cand.length; n+=step){ const x = cand[n]; let d = 1e9, near = 0; for(const p of all){ if(p===x.k.p) continue; const e = kmD(p, x.k.p); if(e<d) d = e; if(e<25) near++; if(d<.3) break; }
+    const s = Math.min(d,2)*10 + Math.min(near,40)/4; if(!best || s>best.s) best = {...x, s}; }
+  return best; }
+function tourClear(){ RT = null; routeLayer.clearLayers(); $('#q').value = ''; clearTimeout(qT); dirOn = new Set(); sunMode = ''; grMin = 0; grLo = 0; grHi = SC.length-1; typeOn = new Set(Object.keys(TYP)); onlyFav = onlyLocal = false; $('#fpanel').hidden = true; closeDetail(); renderChips(); render(false); }
+const TSTEPS = [
+  {t:'Rundgang', x:() => 'Du probierst die wichtigsten Funktionen an deiner eigenen Karte aus. Das dauert etwa zwei Minuten. Du kannst jeden Schritt überspringen und jederzeit aufhören. Deine Filter und dein Kartenausschnitt kommen danach zurück.', go:'Los geht’s'},
+  {t:'Einen Klettergarten öffnen', x:() => `Jeder runde Punkt ist ein Klettergarten. Tippe auf den markierten Punkt: <b>${esc(T.d.k.n)}</b>.`, pre:() => { closeDetail(); map.setView(T.d.k.p, 13, {animate:false}); },
+    el:() => { if($('#detail').classList.contains('open')) return null; const q = map.latLngToContainerPoint(T.d.k.p); return {left:q.x-22, top:q.y-22, right:q.x+22, bottom:q.y+22}; }, ok:() => sel && sel.i!=null, yes:'Das ist die Ansicht für einen einzelnen Klettergarten.'},
+  {t:'Ausrichtung und Grade', x:() => 'Der Kompass zeigt, wohin die Wand schaut. Darunter stehen die Routen je Grad und, weiter unten, die Sonnenstunden. Scrolle ruhig einmal durch.', pre:() => openCrag(T.d.g, T.d.i), el:() => $('#crag'+T.d.i), see:1},
+  {t:'Zum ganzen Führer', x:() => `Tippe auf <b>${esc(T.d.g.n)}</b>. Dann siehst du alle Klettergärten des Führers auf der Karte und in der Liste.`, pre:() => { if(!(sel && sel.i===T.d.i && sel.g===T.d.g)) openCrag(T.d.g, T.d.i); $('#detail').scrollTop = 0; }, el:() => $('#dBody [data-all]'), ok:() => sel && sel.i==null, yes:'Dasselbe passiert, wenn du auf der Karte ein Fähnchen mit Buch antippst.'},
+  {t:'Suchen', x:() => `Tippe oben ins Suchfeld und gib einen Namen ein, zum Beispiel <b>${esc(T.d.k.n)}</b>.`, pre:() => {}, el:() => $('#q'), ok:() => norm($('#q').value).length>2, yes:'Es bleiben nur passende Führer übrig. Zieh unten die Liste hoch, um sie zu sehen.'},
+  {t:'Nach Grad filtern', x:() => 'Tippe auf <b>Grad</b> und wähle zum Beispiel von 7a bis 7a. Dann bleiben nur Klettergärten mit solchen Routen übrig.', pre:() => map.setView(T.d.k.p, 9, {animate:false}), el:() => fpOpen('gr') || $('#chips [data-f=gr]'), ok:() => grMin>0, yes:'Der Filter ist an. Auf der Karte stehen nur noch passende Punkte.'},
+  {t:'Nach Sonne und Ausrichtung filtern', x:() => 'Tippe auf <b>☀ Ausrichtung</b> und dann auf „Südseitig“. Das ist praktisch an kalten Tagen.', pre:() => {}, el:() => fpOpen('asp') || $('#chips [data-f=asp]'), ok:() => dirOn.size || sunMode, yes:'Mit „sonnig“ oder „schattig“ kannst du auch nach der Uhrzeit filtern.'},
+  {t:'Entlang der Route', x:() => 'Tippe auf <b>⇄ Entlang der Route</b>. Mit Start und Ziel findest du Gebiete mit wenig Umweg.', pre:() => {}, el:() => fpOpen('rt') || $('#chips [data-f=rt]'), ok:() => !!fpOpen('rt'), yes:'Erst wenn du auf „Suchen“ tippst, gehen Koordinaten an den Routendienst.'},
+  {t:'Topo öffnen', x:() => 'Hier öffnest du das PDF auf der richtigen Seite oder speicherst es offline. Im geöffneten Topo kannst du blättern und über die Lupe nach Text suchen.', pre:() => openCrag(T.d.g, T.d.i), el:() => $('#dBody .file'), see:1},
+  {t:'Fertig', x:() => 'Legende und Rundgang findest du jederzeit hinter dem Ordner-Symbol oben rechts. Dort nimmst du auch neue Topos auf.', pre:() => closeDetail(), el:() => $('#btnLib'), go:'Rundgang beenden'}];
+const fpOpen = m => !$('#fpanel').hidden && fMode===m ? $('#fpanel') : null;
+function tourStart(){
+  if(T) return; if(!DATA.some(g => g.k.length)){ toast('Der Rundgang braucht deine Führerliste. Verbinde zuerst Google Drive oder lade den Index.'); return; }
+  $('#legp').classList.remove('open'); $('#panel').classList.remove('open'); rtKeep(); if(document.activeElement) document.activeElement.blur();
+  T = {n:0, done:false, d:tourPick(), old:{q:$('#q').value, dirOn, sunMode, grMin, grLo, grHi, typeOn, onlyFav, onlyLocal, RT, state, c:map.getCenter(), z:map.getZoom()}};
+  RT = null; routeLayer.clearLayers(); setSheet('min'); tourClear(); tourShow(0); T.iv = setInterval(tourTick, 200);
+}
+function tourShow(n){ const s = TSTEPS[n]; T.n = n; T.done = false;
+  if(n){ const keep = sel && sel.i!=null && n===3; if(!keep) tourClear(); s.pre(); }
+  tourDraw(); tourTick(); }
+function tourDraw(){ const s = TSTEPS[T.n], last = T.n===TSTEPS.length-1, act = !!s.ok, y = s.yes;
+  $('#tour').innerHTML = `<div class="th"><b>${s.t}</b><small>${T.n+1} von ${TSTEPS.length}</small></div><p aria-live="polite">${T.done ? `<span class="tok">✓ Geschafft.</span> ${esc(y)}` : s.x()}</p>
+    <div class="row">${last ? '' : '<button class="btn sm" data-tx>Beenden</button>'}<span style="flex:1"></span>${T.n>1 ? '<button class="btn sm" data-tb>Zurück</button>' : ''}<button class="btn sm ${act && !T.done ? '' : 'pri'}" data-tn>${s.go || (act && !T.done ? 'Überspringen' : 'Weiter')}</button></div>`;
+  $('#tour').hidden = false; }
+/* Rahmen und Karte folgen dem Ziel; die App bleibt dabei voll bedienbar */
+function tourTick(){ if(!T) return; const s = TSTEPS[T.n]; if(s.ok && !T.done && s.ok()){ T.done = true; tourDraw(); }
+  const t = s.el && s.el(), r = t && (t.getBoundingClientRect ? t.getBoundingClientRect() : t), sp = $('#tspot'), c = $('#tour'), H = window.visualViewport ? visualViewport.height : innerHeight, h = c.offsetHeight, det = $('#detail').classList.contains('open');
+  if(t && t.matches && t.matches('.chip')){ const p = $('#chips').getBoundingClientRect(); if(r.left<p.left || r.right>p.right) $('#chips').scrollLeft += r.left-p.left-8; }
+  const vis = r && r.right>r.left; sp.hidden = !vis || T.done; let top;
+  if(vis){ const a = Math.max(4, r.top-6), b = Math.min(innerHeight-4, r.bottom+6); Object.assign(sp.style, {left:Math.max(4,r.left-6)+'px', top:a+'px', width:Math.min(innerWidth-8, r.right-r.left+12)+'px', height:(b-a)+'px'}); }
+  if(det){ const dt = innerHeight-$('#detail').offsetHeight; top = dt-h-12; }
+  else if(vis) top = r.bottom+18+h < H-8 ? r.bottom+18 : r.top-h-18;
+  else top = (H-h)/2;
+  c.style.top = Math.max(8, Math.min(top, H-h-8))+'px'; }
+function tourEnd(){ if(!T) return; clearInterval(T.iv); const o = T.old; T = null; $('#tour').hidden = $('#tspot').hidden = true; tourClear();
+  $('#q').value = o.q; ({dirOn, sunMode, grMin, grLo, grHi, typeOn, onlyFav, onlyLocal, RT} = o); LS.set('types', [...typeOn]); map.setView(o.c, o.z, {animate:false}); setSheet(o.state); if(RT) rtDraw(false); renderChips(); render(false); }
+$('#tour').addEventListener('click', e => { const b = e.target.closest('button'); if(!b || !T) return;
+  if('tx' in b.dataset || ('tn' in b.dataset && T.n===TSTEPS.length-1)) tourEnd(); else tourShow(T.n + ('tb' in b.dataset ? -1 : 1)); });
+document.addEventListener('keydown', e => { if(e.key==='Escape' && T) tourEnd(); });
+$('#btnLeg').onclick = legend; $('#btnTour').onclick = $('#legTour').onclick = tourStart; $('#legClose').onclick = () => $('#legp').classList.remove('open');
+$('#btnLib').onclick = () => { if(T) tourEnd(); openPanel(); };
 $('#pClose').onclick = () => $('#panel').classList.remove('open');
 $('#panel').addEventListener('click', e => { if(e.target.id==='panel') $('#panel').classList.remove('open'); });
 $('#btnPersist').onclick = async () => { try { const p = await navigator.storage.persist(); toast(p ? 'Speicher ist jetzt dauerhaft' : 'Browser hat abgelehnt – erst zum Home-Bildschirm hinzufügen'); } catch(e){ toast('Nicht unterstützt'); } updStat(); };
