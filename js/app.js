@@ -63,7 +63,7 @@ function setIndex(json){
   DATA = list.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
     src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
     f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||'', alt:(Array.isArray(f.alt)?f.alt:[]).map(String)})),
-    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null})),
+    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), aw:!!k.aw, gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null})),
     gs:g.gs||'F', gq:g.gq||'', gr:parseGr(g.gr,g.gs), cc:g.cc&&ccPath('condicaster.wtf/'+g.cc)||'', a:asp(g.a), aq:g.aq||'', sun:g.sun||'', pk:Array.isArray(g.pk)?g.pk:null,
     s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0, a:asp(x.a), gr:parseGr(x.gr,g.gs), gm:x.gm||0}))
   })).filter(g => g.p.length || g.k.length);
@@ -258,15 +258,23 @@ function isoToday(){ const d = new Date(); return new Date(d - d.getTimezoneOffs
 const aTxt = a => a.map(d => DE[d]).join(' · ');
 const hm = m => String(Math.floor(m/60)).padStart(2,'0')+':'+String(Math.round(m%60)).padStart(2,'0');
 const dirHit = a => a.some(d => dirOn.has(d));
-/* Ausrichtung aus dem Führer, sonst Hangrichtung aus dem Höhenmodell (nur wenn schon berechnet) */
-function kAsp(k){ if(k.a.length) return k.a; const t = terr.get(tkey(k.p)); return t && t.sl >= 12 ? [DIR[Math.round(t.as/45)%8]] : []; }
+/* Filter und Anzeige auf der Karte nutzen nur echte Angaben, nie die geschätzte Hangrichtung */
+const kAsp = k => k.a;
 const kDir = k => !dirOn.size || dirHit(kAsp(k));
 function kSun(g,k){ if(!sunMode) return true; const t = terr.get(tkey(k.p)); if(!t) return false;
   const lit = isLit(k.p, t, g.t==='B' ? [] : k.a, dayStart(sunD, tzOf(g,k.p)) + sunH*36e5); return sunMode==='sun' ? lit : !lit; }
-function compass(a, size=22){
-  const c = 12, wedge = d => { const m = DIR.indexOf(d)*45-90, p = x => `${(c+10*Math.cos(x*Math.PI/180)).toFixed(1)},${(c+10*Math.sin(x*Math.PI/180)).toFixed(1)}`; return `<path d="M${c},${c}L${p(m-22.5)}A10,10 0 0 1 ${p(m+22.5)}Z" fill="#e0662b"/>`; };
+function compass(a, size=22, est){
+  const c = 12, wedge = d => { const m = DIR.indexOf(d)*45-90, p = x => `${(c+10*Math.cos(x*Math.PI/180)).toFixed(1)},${(c+10*Math.sin(x*Math.PI/180)).toFixed(1)}`; return `<path d="M${c},${c}L${p(m-22.5)}A10,10 0 0 1 ${p(m+22.5)}Z" fill="${est?'#b9b3a6':'#e0662b'}"/>`; };
   return `<svg class="cmp" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#fff" stroke="#8b8475"/>${a.map(wedge).join('')}<path d="M12 1.5v3" stroke="#1c1b19" stroke-width="1.6"/></svg>`; }
-const aBadge = (a, est) => a.length ? `<span class="ab" title="Ausrichtung ${aTxt(a)}${est?' (Hang)':''}">${compass(a)}${est?'≈ ':''}${aTxt(a)}</span>` : '';
+const aBadge = (a, est, web) => a.length ? `<span class="ab${est?' est':''}" title="${est?'Geschätzt aus der Hangrichtung':web?'Ausrichtung laut Internet':'Ausrichtung laut Führer'}: ${aTxt(a)}">${compass(a, 22, est)}${est?'≈ ':''}${aTxt(a)}${web?' <small>Web</small>':''}</span>` : '';
+/* Keine Angabe gefunden: Hangrichtung als grobe Schätzung. Nicht bei Parkplätzen, ungefährer Lage oder flachem Gelände. */
+const canEst = k => !k.a.length && !k.q;
+const eBadge = k => { const t = canEst(k) && terr.get(tkey(k.p)); return t && t.sl >= 12 ? aBadge([DIR[Math.round(t.as/45)%8]], true) : ''; };
+async function estLoad(g){ let n = 0, bad = 0;
+  for(let i=0; i<g.k.length && n<80; i++){ const k = g.k[i]; if(!canEst(k) || (dirOn.size||grMin) && !kOk(k)) continue; n++;
+    if(!terr.has(tkey(k.p))) try { terr.set(tkey(k.p), await terrainAt(k.p)); await new Promise(r => setTimeout(r)); } catch(e){ if(++bad>2) return; continue; }
+    if(cur!==g || !$('#detail').classList.contains('open')) return; const el = $('#est'+i); if(el) el.innerHTML = eBadge(k); }
+  if(n && terr.size > terrSaved){ terrSaved = terr.size; dbPut('kv','terr',[...terr].slice(-3000)).catch(()=>{}); } }
 
 /* Höhenmodell: freie Terrarium-Kacheln (AWS Open Data). Nur Kachelnummern gehen raus, keine Führerdaten. */
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/', demT = new Map(), terr = new Map();
@@ -317,8 +325,8 @@ async function loadTerrain(list){
   drawCrags();
 }
 /* ---------- Schwierigkeiten: Anzahl Routen je Grad, aus den Topos gezählt ---------- */
-const SC = ['3','4a','4b','4c','5a','5b','5c','6a','6a+','6b','6b+','6c','6c+','7a','7a+','7b','7b+','7c','7c+','8a','8a+','8b','8b+','8c','8c+','9a','9a+','9b'];
-const UI = {'4a':'4','5a':'5','5c':'6-','6a':'6+','6b':'7-','6b+':'7','6c':'7+','6c+':'8-','7a':'8','7b':'8+','7b+':'9-','7c':'9','8a':'9+','8a+':'10-','8b':'10','8b+':'10+','8c+':'11-','9a':'11'};
+const SC = ['3','4a','4b','4c','5a','5b','5c','6a','6b','6c','7a','7b','7c','8a','8b','8c','9a','9b'];   // volle Grade, „+“ zählt mit (6b enthält 6b+)
+const UI = {'4a':'4','5a':'5','5c':'6-/6','6a':'6+','6b':'7-/7','6c':'7+/8-','7a':'8','7b':'8+/9-','7c':'9','8a':'9+/10-','8b':'10/10+','8c':'11-','9a':'11'};
 const U2F = {'3':'3','4':'4a','5':'5a','6-':'5c','6':'5c','6+':'6a','7-':'6b','7':'6b+','7+':'6c','8-':'6c+','8':'7a','8+':'7b','9-':'7b+','9':'7c','9+':'8a','10-':'8a+','10':'8b','10+':'8b+','11-':'8c+','11':'9a','11+':'9a+'};
 const Y2F = {9:'5c','10a':'6a','10b':'6a+','10c':'6b','10d':'6b+','11a':'6c','11b':'6c','11c':'6c+','11d':'7a','12a':'7a+','12b':'7b','12c':'7b+','12d':'7c','13a':'7c+','13b':'8a','13c':'8a+','13d':'8b','14a':'8b+','14b':'8c','14c':'8c+','14d':'9a','15a':'9a+'};
 const V2F = ['4c','5c','6a','6a+','6b+','6c+','7a','7a+','7b+','7c','7c+','8a','8a+','8b','8b+','8c','8c+','9a'];
@@ -329,7 +337,7 @@ function gIdx(g, sy){ let f = g;
   else if(sy==='V') f = V2F[+g.slice(1)] || '9a';
   else if(/^[2-9][+-]?$/.test(g)){ const n = +g[0]; f = n<4 ? '3' : n+({'-':'a','':'b','+':'c'}[g[1]||'']); }
   else if(/^3/.test(g)) f = '3'; else if(/^[45][abc]\+$/.test(g)) f = g.slice(0,2);
-  const i = SC.indexOf(f); return i<0 ? SC.length-1 : i; }
+  const i = SC.indexOf(f.replace('+','')); return i<0 ? SC.length-1 : i; }
 const parseGr = (s, sy) => s ? String(s).split(',').map(x => { const [g,n] = x.split(':'); return {g, n:+n||0, i:gIdx(g,sy)}; }).filter(x => x.n>0) : [];
 let grLo = 0, grHi = SC.length-1, grMin = 0;       // grMin 0 = Filter aus
 const grSum = (gr, lo=0, hi=99) => gr.reduce((a,x) => a + (x.i>=lo && x.i<=hi ? x.n : 0), 0);
@@ -341,11 +349,10 @@ function grBadge(o, g, i){ if(!o.gr.length) return ''; const n = grSum(o.gr), a 
   return `<button class="gb" data-gr="${i}" aria-label="Verteilung der Schwierigkeiten zeigen"><b>${g.gq?'ca. ':''}${nR(n,g)}</b> ${esc(a)}–${esc(b)}${grMin?` · <b>${grSum(o.gr,grLo,grHi)}× ${grRange()}</b>`:''}</button>`; }
 function grBox(o, g){
   const sy = g.gs, grp = new Map(), kf = x => sy==='F' ? x.replace(/[+-]$/,'') : sy==='U' ? x.replace(/[+-]$/,'') : sy==='Y' ? x.replace(/[abcd+-]+$/,'') : x;
-  o.gr.forEach(x => { const k = kf(x.g), e = grp.get(k) || {n:0, plus:0, hit:false}; e.n += x.n; if(/\+$/.test(x.g)) e.plus += x.n; if(grMin && x.i>=grLo && x.i<=grHi) e.hit = true; grp.set(k,e); });
-  const mx = Math.max(...[...grp.values()].map(e => e.n));
-  return `<div class="gh" role="img" aria-label="Routen je Grad: ${esc(o.gr.map(x => x.g+': '+x.n).join(', '))}">${[...grp].map(([k,e]) => `<div class="gc${e.hit?' hit':''}"><em>${e.n}</em><i style="height:${Math.max(3,Math.round(e.n/mx*64))}px"><u style="height:${Math.round(e.plus/e.n*100)}%"></u></i><span>${esc(k)}</span></div>`).join('')}</div>
-    <div class="gl">${o.gr.map(x => `<span${grMin&&x.i>=grLo&&x.i<=grHi?' class="hit"':''}><b>${esc(x.g)}</b> ${x.n}×</span>`).join('')}</div>
-    <div class="hint">${[...grp.values()].some(e => e.plus) ? 'Heller Teil: „+“-Grade. ' : ''}Automatisch aus dem Topo gezählt${g.gq?', Scan: einzelne Grade können fehlen':''}${o.gm?`. Gilt für ${o.gm} Gebiete auf derselben Seite`:''}${g.t==='A'||g.t==='M'?'. Mehrseillängen zählen mit dem schwersten Grad':''}.</div>`; }
+  o.gr.forEach(x => { const k = kf(x.g), e = grp.get(k) || {n:0, hit:false}; e.n += x.n; if(grMin && x.i>=grLo && x.i<=grHi) e.hit = true; grp.set(k,e); });
+  const L = [...grp], mx = Math.max(...L.map(([,e]) => e.n));
+  return `<div class="gh" role="img" aria-label="Routen je Grad: ${esc(L.map(([k,e]) => k+': '+e.n).join(', '))}">${L.map(([k,e]) => `<div class="gc${e.hit?' hit':''}"><em>${e.n}</em><i style="height:${Math.max(3,Math.round(e.n/mx*64))}px"></i><span>${esc(k)}</span></div>`).join('')}</div>
+    <div class="hint">Automatisch aus dem Topo gezählt${g.gq?', Scan: einzelne Grade können fehlen':''}${o.gm?`. Gilt für ${o.gm} Gebiete auf derselben Seite`:''}${g.t==='A'||g.t==='M'?'. Mehrseillängen zählen mit dem schwersten Grad':''}.</div>`; }
 function drawGrade(){
   const opt = v => SC.map((s,i) => `<option value="${i}" ${i===v?'selected':''}>${s}${UI[s]?` (${UI[s]})`:''}</option>`).join('');
   $('#fpanel').innerHTML = `<div class="fr"><b>Schwierigkeit</b><button class="lnk" data-g0>Filter aus</button></div>
@@ -353,7 +360,7 @@ function drawGrade(){
     <label>mindestens<select id="gMin">${[1,3,5,10,20,40].map(n => `<option ${n===(grMin||1)?'selected':''}>${n}</option>`).join('')}</select></label></div>
     <div class="hint" id="fNote" role="status"></div>`; grNote(); }
 function grNote(){ const e = $('#fNote'); if(!e) return; let n = 0, m = 0; if(grMin) DATA.forEach(g => { if(typeOn.has(g.t) && !g.ueb) g.k.forEach(k => { if(kOk(k)){ n++; m += grSum(k.gr,grLo,grHi); } }); });
-  e.textContent = grMin ? `${n} Klettergärten mit mindestens ${grMin}× ${grRange()}, zusammen ${m}` : 'Wähle Grade, z. B. von 7a bis 7a. In Klammern der ungefähre UIAA-Grad.'; }
+  e.textContent = grMin ? `${n} Klettergärten mit mindestens ${grMin}× ${grRange()}, zusammen ${m}` : 'Wähle Grade, z. B. von 7a bis 7a. Das „+“ zählt mit: 7a enthält 7a+. In Klammern der ungefähre UIAA-Grad.'; }
 
 /* ---------- Entlang der Route ----------
  * Erst beim Tippen auf „Suchen“ gehen Start- und Zielkoordinate an OSRM (Fahrzeit). Orte kommen aus der eigenen Liste;
@@ -590,7 +597,7 @@ function openDetail(g, fly, ci){
       ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
       ${off ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; }).join('');
   const crags = g.k.length ? `<div id="cragBox"><h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
-      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${k.q==='ort'||k.q==='ref'?' <small>· ungefähre Lage</small>':k.q==='park'?' <small>· Parkplatz</small>':''}${aBadge(k.a)}${grBadge(k,g,i)}</span>
+      <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${k.q==='ort'||k.q==='ref'?' <small>· ungefähre Lage</small>':k.q==='park'?' <small>· Parkplatz</small>':''}${k.a.length?aBadge(k.a,false,k.aw):`<span id="est${i}">${eBadge(k)}</span>`}${grBadge(k,g,i)}</span>
       <button class="btn sm" data-sun="${i}" aria-label="Sonne und Route für ${esc(k.n)}">☀</button><button class="btn sm" data-fly="${i}">Karte</button>
       ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') + '</div>' : '';
   $('#dBody').innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px">
@@ -606,6 +613,7 @@ function openDetail(g, fly, ci){
   $('#detail').classList.add('open');
   if($('#gSun')) sunBox($('#gSun'), g, g.p[0], g.a, g.pk, g.n.replace(/\s*\b(Boulder(n|ing)?|Bloc)\b\s*/gi,' ').trim());
   if(ci != null){ openSun(ci); openGr(ci); }
+  estLoad(g);
   if(ci != null) setTimeout(() => $('#crag'+ci)?.scrollIntoView({block:'center'}), 300);
 }
 function openGr(i, toggle){ const row = $('#crag'+i), k = cur.k[i]; if(!row || !k.gr.length) return; const o = $('#gr_'+i); if(o){ if(toggle) o.remove(); return; }

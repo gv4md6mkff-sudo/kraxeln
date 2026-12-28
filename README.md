@@ -19,7 +19,7 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 - Beim Anzeigen der Karte gehen nur Anfragen nach Kartenkacheln an OpenStreetMap. Deren Nutzungsregeln verlangen, dass der Browser mitschickt, von welcher Website die Anfrage kommt. Gesendet wird nur die Domain (z. B. `https://deinname.github.io`), weder der Pfad noch Daten.
 - Die Karte funktioniert deshalb nur, wenn die App über `https://` aufgerufen wird (GitHub Pages). Öffnest du `index.html` direkt als Datei, sperrt OpenStreetMap die Kacheln. Dann erscheint nur die eingebaute Grundkarte.
 - Eine Content-Security-Policy in `index.html` blockiert alle anderen Verbindungen.
-- Für Sonne und Schatten lädt die App Höhendaten (AWS Terrain Tiles). Dabei geht nur die Kachelnummer raus, also ein etwa 27 km großes Kartenfeld. Die Berechnung läuft auf deinem Gerät. Einmal geladene Felder bleiben offline verfügbar.
+- Für Sonne, Schatten und die geschätzte Ausrichtung lädt die App Höhendaten (AWS Terrain Tiles). Dabei geht nur die Kachelnummer raus, also ein etwa 27 km großes Kartenfeld. Die Berechnung läuft auf deinem Gerät. Einmal geladene Felder bleiben offline verfügbar.
 - **Entlang der Route** fragt erst nach außen, wenn du auf „Suchen“ tippst. An den Routendienst OSRM (router.project-osrm.org) gehen die Koordinaten von Start, Ziel und bis zu 97 Gebieten nahe der Strecke, ohne Namen und ohne Führerdaten. Genaue Adressen gehen zusätzlich an Nominatim (OpenStreetMap). Orte findet die App in der eigenen Liste `vendor/places.json`.
 - `.gitignore` verhindert, dass PDFs, ZIPs oder `topos-index*.json` aus Versehen hochgeladen werden.
 
@@ -38,13 +38,13 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 
 Tippe oben auf „☀ Ausrichtung“. Du kannst nach Himmelsrichtungen filtern („Südseitig“, „Nordseitig“ oder einzeln) und nach Sonne oder Schatten zu einer Uhrzeit. Der Sonnenfilter arbeitet ab Zoomstufe 9 im sichtbaren Ausschnitt.
 
-Die Ausrichtung stammt aus den Führern (`a` im Index, z. B. `"S SW"`). Fehlt sie, zählt die Hangrichtung aus dem Höhenmodell. Sonnenzeiten berücksichtigen den Schatten der Berge bis 22 km Entfernung, aber keine Bäume, Wolken oder Nachbarblöcke. Bei Bouldergebieten zählt nur das Gelände.
+Die Ausrichtung stammt aus den Führern (`a` im Index, z. B. `"S SW"`). Einzelne Angaben kommen aus dem Internet (`aw: 1`), die App zeigt dort „Web“. Fehlt beides, zeigt sie einen grauen Kompass mit „≈“: Das ist nur die grobe Hangrichtung aus dem Höhenmodell. In einer Stichprobe lag sie bei jedem dritten Gebiet deutlich daneben, darum zählt sie nicht für den Filter. Sonnenzeiten berücksichtigen den Schatten der Berge bis 22 km Entfernung, aber keine Bäume, Wolken oder Nachbarblöcke. Bei Bouldergebieten zählt nur das Gelände.
 
 Hohle Punkte auf der Karte haben eine ungefähre Lage (`q`: `ort` = Ortsmitte, `ref` = gleicher Name in einem anderen Führer). `park` ist der Parkplatz, `pk` der Parkplatz zu einer Wand.
 
 ## Schwierigkeiten
 
-Jeder Klettergarten zeigt, wie viele Routen es je Grad gibt. Tippe auf „34 Routen 6a–8b“ für die Verteilung. Der Filter „Grad“ zeigt nur Gebiete mit genug passenden Routen, z. B. mindestens fünf 7a.
+Jeder Klettergarten zeigt, wie viele Routen es je Grad gibt. Tippe auf „34 Routen 6a–8b“ für die Verteilung als Balken. Volle Grade enthalten das „+“: 6b steht für 6b und 6b+. Der Filter „Grad“ zeigt nur Gebiete mit genug passenden Routen, z. B. mindestens fünf 7a.
 
 Die Zahlen sind automatisch aus dem Text der Topos gezählt (`gr` im Index, z. B. `"6a:3,7a+:2"`, `gs` = Skala: `F` französisch/Fb, `U` UIAA, `Y` amerikanisch, `V` V-Skala). `gq:"o"` steht für einen Scan, dort sind die Zahlen ungefähr. `gm` heißt, dass mehrere Gebiete auf derselben Seite stehen. Für den Filter rechnet die App andere Skalen ungefähr um.
 
