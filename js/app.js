@@ -59,11 +59,12 @@ function setIndex(json){
   if(!Array.isArray(list)) throw new Error('Das ist keine gültige topos-index.json');
   DATA = list.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
     src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
-    f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||''})),
-    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub}))
+    f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||'', alt:(Array.isArray(f.alt)?f.alt:[]).map(String)})),
+    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub})),
+    s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0}))
   })).filter(g => g.p.length || g.k.length);
   ALLFILES = new Map(); BYNAME = new Map();
-  DATA.forEach(g => g.f.forEach(f => { ALLFILES.set(fkey(f), {g,f}); const n=norm(f.name); BYNAME.set(n, [...(BYNAME.get(n)||[]), f]); }));
+  DATA.forEach(g => g.f.forEach(f => { ALLFILES.set(fkey(f), {g,f}); [f.name,...f.alt].forEach(x => { const n=norm(x); BYNAME.set(n, [...(BYNAME.get(n)||[]), f]); }); }));
 }
 function matchFile(name, size){
   const c = BYNAME.get(norm(base(name))) || [];
@@ -99,7 +100,7 @@ async function fileFromDir(f){
     return (await h.getFileHandle(parts[parts.length-1])).getFile(); };
   if(f.path){ try { return await tryPath(f.path); } catch(e){} }
   if(!nameMap){ nameMap = new Map(); try { await walk(dir,'',nameMap,0); } catch(e){} }
-  const p = nameMap.get(norm(f.name)); if(p){ try { return await tryPath(p); } catch(e){} }
+  for(const x of [f.name,...f.alt]){ const p = nameMap.get(norm(x)); if(p){ try { return await tryPath(p); } catch(e){} } }
   return null;
 }
 function updDirStat(){
@@ -161,7 +162,7 @@ async function gdScan(){
   if(gdIndexId){ try { const json = await (await gdFetch('files/'+gdIndexId, {alt:'media'})).json(); setIndex(json); await dbPut('kv','index',json); } catch(e){} }
   return out;
 }
-function gdEntry(f){ const c = gdMap.get(norm(f.name)) || []; return c.find(e => f.size && e.size===f.size) || c[0] || null; }
+function gdEntry(f){ const c = [f.name,...f.alt].flatMap(x => gdMap.get(norm(x)) || []); return c.find(e => f.size && e.size===f.size) || c[0] || null; }
 const gdCan = f => gdAuthOk() && !!gdEntry(f);
 function loadGis(){ if(!GD.client || window.google?.accounts?.oauth2 || document.getElementById('gis')) return;
   const sc = document.createElement('script'); sc.id = 'gis'; sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; document.head.appendChild(sc); }
@@ -238,7 +239,7 @@ function icon(g, sub){
 }
 
 /* ---------- Filter & Liste ---------- */
-const hay = g => norm([g.n,g.r,landName(g.c),TYP[g.t],g.y||'',...g.f.map(f=>f.name),...g.k.map(k=>k.n)].join(' '));
+const hay = g => norm([g.n,g.r,landName(g.c),TYP[g.t],g.y||'',...g.f.map(f=>f.name),...g.k.map(k=>k.n),...g.s.map(x=>x.n)].join(' '));
 function matches(g){
   if(!typeOn.has(g.t)) return false;
   if(onlyLocal && !g.f.some(isOffline)) return false;
@@ -272,7 +273,7 @@ function renderList(){
   const order = [...Object.keys(LAND).filter(k=>by[k]), ...Object.keys(by).filter(k=>!LAND[k])];
   $('#list').innerHTML = order.map(k => `<div class="grp">${esc(landName(k))} · ${by[k].length}</div>` +
     by[k].sort((a,b)=>a.n.localeCompare(b.n,'de')).map(g => `<button class="it" data-id="${esc(g.id)}"><span class="sw" style="background:${COL[g.t]}"></span>
-      <span class="tx"><div class="nm">${favs.has(g.id)?'★ ':''}${esc(g.n)}</div><div class="rg">${esc(g.r)}${g.y?' · '+esc(g.y):''}${g.k.length?' · '+g.k.length+' Klettergärten':''}</div></span>
+      <span class="tx"><div class="nm">${favs.has(g.id)?'★ ':''}${esc(g.n)}</div><div class="rg">${esc(g.r)}${g.y?' · '+esc(g.y):''}${g.k.length?' · '+g.k.length+' Klettergärten':g.s.length?' · '+g.s.length+' Kapitel':''}</div></span>
       ${g.f.some(isOffline)?'<span class="bd loc">offline</span>':''}</button>`).join('')).join('');
 }
 function renderChips(){
@@ -287,6 +288,23 @@ let qT; $('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTime
 
 /* ---------- Detailansicht ---------- */
 let cur = null;
+/* Sektoren und Kapitel aus dem Inhaltsverzeichnis: haben keine Koordinaten, springen aber auf die Seite */
+function secRows(g, q){
+  const w = norm(q||'').split(/\s+/).filter(Boolean), multi = new Set(g.s.map(x=>x.fi)).size > 1; let last = null;
+  const hits = g.s.filter(x => { const n = norm(x.n); return w.every(y => n.includes(y)); });
+  if(!hits.length) return '<div class="empty">Kein Kapitel gefunden.</div>';
+  return hits.map(x => { const f = g.f[x.fi]; let h = '';
+    if(multi && x.fi!==last){ last = x.fi; h = `<div class="sech">${esc(f ? (f.lbl||f.name) : '')}</div>`; }
+    return h + `<button class="sec" data-view="${x.fi}" data-pg="${x.pg}"><span>${esc(x.n)}</span><small>S. ${x.pg}</small></button>`; }).join('');
+}
+const secHtml = g => g.s.length ? `<div id="secBox"><h4>Sektoren und Kapitel (${g.s.length})</h4><p class="hint">Aus dem Inhaltsverzeichnis des Führers, ohne Position auf der Karte.</p><div id="secL"></div></div>` : '';
+const findHtml = g => g.k.length + g.s.length > 8 ? '<input id="secQ" class="secq" type="search" placeholder="In diesem Führer suchen" aria-label="Klettergärten und Kapitel suchen" autocomplete="off">' : '';
+function filterDetail(g, q){
+  const w = norm(q||'').split(/\s+/).filter(Boolean), ok = n => { const x = norm(n); return w.every(y => x.includes(y)); };
+  g.k.forEach((k,i) => { const el = $('#crag'+i); if(el) el.hidden = !ok(k.n); });
+  const cb = $('#cragBox'); if(cb) cb.hidden = w.length>0 && !g.k.some(k => ok(k.n));
+  const sb = $('#secBox'); if(sb){ sb.hidden = w.length>0 && !g.s.some(x => ok(x.n)) && g.k.some(k => ok(k.n)); $('#secL').innerHTML = secRows(g, q); }
+}
 const byId = id => DATA.find(g => String(g.id) === String(id));
 function openDetail(g, fly, ci){
   cur = g;
@@ -300,16 +318,20 @@ function openDetail(g, fly, ci){
       ${!off && (gdCan(f)||dirOk) ? `<button class="btn" data-save="${fi}">Offline speichern</button>` : ''}
       ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
       ${off ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; }).join('');
-  const crags = g.k.length ? `<h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
+  const crags = g.k.length ? `<div id="cragBox"><h4>Klettergärten (${g.k.length})</h4>` + g.k.map((k,i) => `<div class="crag ${i===ci?'hl':''}" id="crag${i}">
       <span class="cn">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}</span>
       <button class="btn sm" data-fly="${i}">Karte</button>
-      ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') : '';
+      ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}</div>`).join('') + '</div>' : '';
   $('#dBody').innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px">
       <button class="star ${favs.has(g.id)?'on':''}" id="dStar" aria-label="Favorit">★</button><h3>${esc(g.n)}</h3></div>
     <div class="meta">${esc(g.r)} · ${esc(landName(g.c))}${g.y?' · Ausgabe '+esc(g.y):''}</div>
     <div class="tags"><span class="tag t" style="background:${COL[g.t]}">${TYP[g.t]}</span>${g.ueb?'<span class="tag">überregional</span>':''}
       ${g.k.length?'<span class="tag">Klettergärten mit Koordinaten aus dem PDF</span>':`<span class="tag">${esc(SRC[g.src]||'')}</span>`}</div>
-    ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${files}${crags}`;
+    ${g.note?`<div class="note">${esc(g.note)}</div>`:''}${files}${findHtml(g)}${crags}${secHtml(g)}`;
+  const si = $('#secQ'); if(si){ const own = norm(g.n+' '+g.r), w = norm($('#q').value).split(/\s+/).filter(x => x && !own.includes(x));
+    if(ci==null && w.length && [...g.k,...g.s].some(x => w.every(y => norm(x.n).includes(y)))) si.value = w.join(' ');
+    si.oninput = () => filterDetail(g, si.value); }
+  filterDetail(g, si ? si.value : '');
   $('#detail').classList.add('open');
   if(ci != null) setTimeout(() => $('#crag'+ci)?.scrollIntoView({block:'center'}), 300);
 }

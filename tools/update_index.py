@@ -42,6 +42,8 @@ def main(root):
         for f in g.get('f', []):
             name = norm(os.path.basename(f.get('path') or f.get('name', '')))
             hits = found.get(name, [])
+            for a in f.get('alt', []):
+                hits = hits or found.get(norm(a), [])
             if len(hits) > 1 and f.get('size'):
                 hits = [h for h in hits if h[1] == f['size']] or hits
             if hits:

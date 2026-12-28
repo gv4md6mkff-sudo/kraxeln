@@ -74,6 +74,12 @@ h4{margin:16px 0 6px;font-size:15px}
 .crag{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid #f0ebe0}
 .crag .cn{flex:1;font-size:14px}
 .crag .cn small{color:var(--mute)}
+.secq{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:9px 12px;border:1px solid #d9d2c3;border-radius:10px;background:#fff;color:inherit;margin:2px 0 6px}
+.sec{display:flex;width:100%;gap:10px;align-items:center;justify-content:space-between;text-align:left;font:inherit;font-size:14px;color:inherit;background:none;border:0;border-top:1px solid #f0ebe0;padding:11px 2px;cursor:pointer}
+.sec small{color:var(--mute);white-space:nowrap}
+.sec:active,.sec:hover{background:#fff4e0}
+.sech{font-weight:600;font-size:13px;padding:12px 2px 6px}
+.hint{color:var(--mute);font-size:13px;margin:0 0 6px}
 .crag.hl{background:#fff4e0;border-radius:8px;padding-inline:6px}
 
 .ovl{position:fixed;z-index:40;inset:0;background:rgba(20,18,15,.45);display:none;align-items:flex-end;justify-content:center}

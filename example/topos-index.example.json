@@ -14,6 +14,9 @@
       "k": [
         {"n": "Sektor Nord", "p": [48.01, 9.01], "pg": 12, "fi": 0},
         {"n": "Sektor Süd", "p": [47.99, 8.99], "pg": 20, "fi": 0}
+      ],
+      "s": [
+        {"n": "Kapitel ohne Koordinaten", "pg": 34}
       ]
     }
   ]

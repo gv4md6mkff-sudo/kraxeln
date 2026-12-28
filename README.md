@@ -47,6 +47,8 @@ API-Schlüssel und Client-ID sind keine Passwörter. Sie funktionieren nur von d
 
 ## Führerliste pflegen
 
+In der Datei stehen pro Führer Klettergärten mit Koordinaten (`k`) und Kapitel ohne Koordinaten (`s`). Beide verweisen auf eine PDF-Seite (`pg`). Mit `alt` gibst du einer Datei weitere Namen, unter denen die App sie findet.
+
 `topos-index.json` liegt in deinem Topos-Ordner. Wenn du PDFs verschiebst oder neue hinzufügst, gleichst du den Index lokal ab:
 
 ```
