@@ -2,6 +2,7 @@
 *.pdf
 *.PDF
 *.zip
+*.tpk
 topos-index*.json
 !example/topos-index.example.json
 Topos/

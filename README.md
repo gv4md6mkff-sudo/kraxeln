@@ -84,6 +84,14 @@ Du brauchst ein Projekt in der Google Cloud Console (console.cloud.google.com):
 
 API-Schlüssel und Client-ID sind keine Passwörter. Sie funktionieren nur von deiner Domain aus, und bei der Client-ID nur mit deinem Google-Konto. Trotzdem gehören sie nicht ins Repo, sondern werden nur in der App eingegeben.
 
+## Schnellansicht
+
+Das Öffnen eines ganzen PDFs aus Drive braucht viele einzelne Anfragen. Schneller geht es mit `.tpk`-Paketen: Darin liegt jede Seite eines Klettergartens als kleines Bild (rund 100 kB), die App holt nur die angezeigte Seite. Lege den Ordner `Schnell` mit den Paketen in deinen Drive-Ordner und tippe einmal auf „Speichern & einlesen“. „Ganzer Führer“ öffnet weiterhin das Original-PDF. Die letzten 600 angesehenen Seiten bleiben auf dem Gerät und gehen auch ohne Netz. Fehlt ein Paket, öffnet die App wie bisher das PDF. Die Pakete enthalten Buchseiten und gehören deshalb nie ins Repo.
+
+## In der Nähe
+
+„In der Nähe“ sucht um deinen Standort oder einen Ort herum, begrenzt nach Fahrzeit oder Kilometern. Die Filter gelten mit. Startpunkt und Koordinaten gehen erst beim Tippen auf „Suchen“ an OSRM.
+
 ## Neue Topos aufnehmen
 
 1. PDF in deinen Topos-Ordner in Google Drive legen (Unterordner sind egal).

@@ -13,7 +13,7 @@ const LAND = {DE:'Deutschland',LU:'Luxemburg',CH:'Schweiz',AT:'Österreich',ALP:
   ES:'Spanien',PT:'Portugal',GR:'Griechenland',HR:'Kroatien',ME:'Montenegro',SI:'Slowenien',RO:'Rumänien',TR:'Türkei',TN:'Tunesien',
   MA:'Marokko',IN:'Indien',CN:'China',LA:'Laos',TH:'Thailand',NZ:'Neuseeland',US:'USA',GB:'Großbritannien',CZ:'Tschechien',NO:'Norwegen',SE:'Schweden'};
 const SRC = {pdf:'Ort aus dem PDF bestätigt', titel:'Ort aus Titel/Gebiet abgeleitet', unsicher:'Ort grob geschätzt – bitte prüfen'};
-const INDEX_NAME = 'topos-index.json', APP = 15;   // APP = Nummer in sw.js, steht in „Meine Topos“
+const INDEX_NAME = 'topos-index.json', APP = 16;   // APP = Nummer in sw.js, steht in „Meine Topos“
 
 const $ = s => document.querySelector(s);
 const norm = s => String(s ?? '').normalize('NFC').trim().toLowerCase();
@@ -162,15 +162,20 @@ async function gdLs(id, fn){   // alle Einträge eines Ordners
   } while(pageToken);
 }
 const gdIdxOf = (f, sc) => ({id:sc ? sc.targetId : f.id, name:f.name, size:+f.size||0, t:[f.modifiedTime||'', f.createdTime||''].sort()[1]});
+/* Schnellansicht: .tpk-Pakete mit einzelnen, stark verkleinerten Seiten. Name = vereinfachter PDF-Name + Seitenbereich, z. B. "arco-2022_35-266.tpk" */
+const slug = n => base(n).replace(/\.pdf$/i,'').normalize('NFKD').toLowerCase().replace(/ß/g,'ss').replace(/\p{M}/gu,'').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+let tpMap = new Map(), tpNew = null;
+function tpAdd(f, id){ const m = f.name.match(/^(.+)_(\d+)-(\d+)(?: ?\(\d+\)| \d+)?\.tpk$/i); if(!m || !tpNew) return; const L_ = tpNew.get(m[1]) || []; if(!L_.some(x => x.a===+m[2] && x.b===+m[3])) L_.push({id, a:+m[2], b:+m[3], size:+f.size||0}); tpNew.set(m[1], L_); }
 async function gdList(id, prefix, out, depth, idx){
   await gdLs(id, async (f, sc) => { const mt = sc ? sc.targetMimeType : f.mimeType, fid = sc ? sc.targetId : f.id;
     if(mt===FOLDER){ if(depth < 6) await gdList(fid, prefix + f.name + '/', out, depth+1, idx); }
     else if(isIdx(f.name)) idx.push(gdIdxOf(f, sc));
+    else if(/\.tpk$/i.test(f.name)) tpAdd(f, fid);
     else if(/\.pdf$/i.test(f.name) || mt==='application/pdf'){ const n = norm(f.name); out.set(n, [...(out.get(n)||[]), {id:fid, size:+f.size||0, path:prefix+f.name}]); } });
 }
 async function gdFiles(){   // alle PDFs in den verknüpften Ordnern; gibt die gefundenen Führerlisten zurück
-  const out = new Map(), idx = []; for(const id of gdIds()) await gdList(id, '', out, 0, idx);
-  gdMap = out; await dbPut('kv', 'gdList', {files:[...out]}).catch(()=>{}); return idx;
+  const out = new Map(), idx = [], tp = tpNew = new Map(); for(const id of gdIds()) await gdList(id, '', out, 0, idx);
+  gdMap = out; tpMap = tp; await dbPut('kv', 'gdList', {files:[...out], tp:[...tp]}).catch(()=>{}); return idx;
 }
 /* ---------- Führerliste aus Drive ----------
  * Beim Öffnen und beim Zurückkehren in die App: eine kleine Anfrage je verknüpftem Ordner, ob dort eine andere Liste liegt als zuletzt übernommen.
@@ -184,7 +189,7 @@ function idxUse(json, say){   // nichts unter den Fingern austauschen: warten, b
   clearTimeout(idxTm); if(idxBusy()){ idxTm = setTimeout(idxUse, 1000, json, say); return; }
   setIndex(json); idxShow(); if(say) toast(`${say} (${idxDe(idxDate(json)) || 'ohne Datum'})`);
 }
-function idxShow(){ if(!$('#fpanel').hidden && fMode!=='rt') drawPanel(); updDirStat(); render(false); updIdxStat(); if($('#panel').classList.contains('open')) updNew(); }
+function idxShow(){ if(!$('#fpanel').hidden && !['rt','ne'].includes(fMode)) drawPanel(); updDirStat(); render(false); updIdxStat(); if($('#panel').classList.contains('open')) updNew(); }
 const idxFree = () => { closeDetail(); if(RT) rtClear(); };   // vor einer Aktualisierung, die du selbst antippst
 async function gdIdxLoad(x, say){
   let json; try { json = JSON.parse(await (await gdFetch('files/'+x.id, {alt:'media'})).text()); } catch(e){ throw e instanceof SyntaxError ? new Error(`Die ${x.name} in Google Drive ist unvollständig.`) : e; }
@@ -242,14 +247,14 @@ function updGdStat(){
   $('#gdLinks').value = GD.links; $('#gdKey').value = GD.key; $('#gdClient').value = GD.client;
   let n = 0; gdMap.forEach(v => n += v.length);
   const st = !GD.links ? 'Noch kein Google-Drive-Ordner eingetragen.' :
-    `${n ? `<b>${n}</b> PDFs in Google Drive gefunden.` : 'Ordner noch nicht eingelesen.'}` +
+    `${n ? `<b>${n}</b> PDFs in Google Drive gefunden${tpMap.size ? `, davon <b>${tpMap.size}</b> mit Schnellansicht` : ''}.` : 'Ordner noch nicht eingelesen.'}` +
     (GD.key ? ' Zugriff per API-Schlüssel.' : gdTokenOk() ? ' ✓ Mit Google angemeldet.' : GD.client ? ' Bitte mit Google anmelden.' : ' Es fehlt ein API-Schlüssel.');
   $('#gdStat').innerHTML = st;
 }
 $('#gdSave').onclick = async () => {
   GD = {links:$('#gdLinks').value.trim(), key:$('#gdKey').value.trim(), client:$('#gdClient').value.trim()}; LS.set('gd', GD); loadGis();
   $('#gdStat').textContent = 'Lese Google Drive ein …';
-  try { const m = await gdScan(); let n = 0; m.forEach(v => n += v.length); toast(`${n} PDFs gefunden. ${idxSay()}`); }
+  try { const m = await gdScan(); let n = 0; m.forEach(v => n += v.length); toast(`${n} PDFs gefunden${tpMap.size ? `, ${tpMap.size} mit Schnellansicht` : ''}. ${idxSay()}`); }
   catch(e){ toast(netErr(e)); }
   updGdStat(); updDirStat(); updNew(); render(false); updIdxStat();
 };
@@ -259,15 +264,16 @@ $('#gdSignIn').onclick = async () => { GD.client = $('#gdClient').value.trim(); 
 /* ---------- Quellen: offline → Google Drive → lokaler Ordner ---------- */
 function blobSource(b){ return {size:b.size, async init(){ this.head = new Uint8Array(await b.slice(0, Math.min(b.size, 262144)).arrayBuffer()); },
   read:async (x,y) => new Uint8Array(await b.slice(x,y).arrayBuffer())}; }
-function gdSource(e){ let whole = null;   // lädt nur die Teile, die gerade angezeigt werden (HTTP-Range)
+function gdSource(e){ let whole = null, tail = null;   // lädt nur die Teile, die gerade angezeigt werden (HTTP-Range)
   return {size:e.size, label:'Google Drive',
     async init(){
+      if(e.size > 1048576){ const a = Math.floor((e.size-1)/262144)*262144; tail = {a, p:gdFetch('files/'+e.id, {alt:'media'}, {Range:`bytes=${a}-${e.size-1}`}).then(async r => r.status===206 ? new Uint8Array(await r.arrayBuffer()) : null).catch(() => null)}; }
       const r = await gdFetch('files/'+e.id, {alt:'media'}, {Range:'bytes=0-262143'});
       if(r.status===206){ const cr = r.headers.get('Content-Range'), tot = cr && +cr.split('/')[1]; if(tot) this.size = tot; this.head = new Uint8Array(await r.arrayBuffer());
         if(!this.size){ const m = await (await gdFetch('files/'+e.id, {fields:'size'})).json(); this.size = +m.size; } }
       else { whole = await r.blob(); this.size = whole.size; this.head = new Uint8Array(await whole.slice(0,262144).arrayBuffer()); }
     },
-    async read(x,y){ if(whole) return new Uint8Array(await whole.slice(x,y).arrayBuffer());
+    async read(x,y){ if(tail && x>=tail.a){ const t = await tail.p; if(t && y<=tail.a+t.length) return t.slice(x-tail.a, y-tail.a); } if(whole) return new Uint8Array(await whole.slice(x,y).arrayBuffer());
       const r = await gdFetch('files/'+e.id, {alt:'media'}, {Range:`bytes=${x}-${y-1}`});
       if(r.status===200){ whole = await r.blob(); return new Uint8Array(await whole.slice(x,y).arrayBuffer()); }
       return new Uint8Array(await r.arrayBuffer()); }
@@ -454,6 +460,54 @@ function grNote(){ const e = $('#fNote'); if(!e) return; const m = grMin ? [...k
 /* ---------- Entlang der Route ----------
  * Erst beim Tippen auf „Suchen“ gehen Start- und Zielkoordinate an OSRM (Fahrzeit). Orte kommen aus der eigenen Liste;
  * nur was dort fehlt (Adressen), fragt die App bei Nominatim an. An OSRM gehen dazu nackte Koordinaten der Gebiete nahe der Strecke. Keine Namen, keine Führerdaten, kein automatischer Abruf. */
+/* ---------- In der Nähe ----------
+ * Vom Standort oder einem Ort aus: Fahrzeit und Kilometer zu jedem Klettergarten. Nahe Parkplätze teilen sich eine Anfrage an den Routendienst. */
+let NE = Object.assign({q:'', u:'min', min:45, km:50}, LS.get('ne', {})), neShow = 0;
+const NEV = {min:[15,30,45,60,90,120], km:[10,25,50,75,100,150]}, kmT = k => k<10 ? k.toFixed(1).replace('.',',') : String(Math.round(k));
+function neCand(p, R){ const out = [], seen = new Map();   // Luftlinie als Vorauswahl
+  DATA.forEach(g => { if(!typeOn.has(g.t) || (onlyFav && !favs.has(g.id)) || (onlyLocal && !g.f.some(isOffline))) return;
+    const L_ = g.k.map((k,i) => ({g, k, i, p:k.p, r:k.pk||k.p})).filter(x => kOk(x.k));
+    if(!g.k.length && !g.ueb && (!dirOn.size || dirHit(g.a)) && kGr(g) && kZ(g)) L_.push({g, k:null, i:null, p:g.p[0], r:g.pk||g.p[0]});
+    L_.forEach(x => { x.d = kmD(x.r, p); if(x.d<=R) out.push(x); }); });
+  const w = x => (x.g.ueb ? 0 : 1000) + (x.k && (x.k.q==='ort'||x.k.q==='ref') ? 0 : 500) + (x.k ? grSum(x.k.gr) : 0), rows = [];
+  out.sort((a,b) => w(b)-w(a)).forEach(x => { const nm = norm(x.k ? x.k.n : x.g.n), S = seen.get(nm) || [], h = S.find(y => kmD(y.m.p, x.p) < 1.5); if(h){ h.o.push(x); return; } const r = {m:x, o:[]}; rows.push(r); S.push(r); seen.set(nm, S); });
+  const cell = new Map(); rows.forEach(r => { const q = r.m.r, key = Math.round(q[0]/.006)+','+Math.round(q[1]/.008); (cell.get(key) || cell.set(key, []).get(key)).push(r); });   // rund 600 m
+  return [...cell.values()].map(L_ => ({r:L_[0].m.r, d:Math.min(...L_.map(x => x.m.d)), L_})).sort((a,b) => a.d-b.d); }
+async function neSearch(){
+  if(rtBusy) return; NE.q = $('#neQ').value.trim(); const me_ = !NE.q || NE.q==='Mein Standort'; LS.set('ne', {...NE, q:me_ ? '' : NE.q}); rtBusy = true; rtMsg = me_ ? 'Bestimme Standort …' : 'Suche Ort …'; drawNear();
+  try {
+    if(me_ && !navigator.geolocation) throw new Error('Standort nicht verfügbar. Trage einen Ort ein.');
+    const A = me_ ? {p:await new Promise((ok,no) => navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude,p.coords.longitude]), () => no(new Error('Standort nicht verfügbar. Trage einen Ort ein.')), {timeout:15000, maximumAge:60000})), n:'Mein Standort', me:true} : await geocode(NE.q);
+    const km = NE.u==='km', max = NE[NE.u], all = neCand(A.p, km ? max : max*1.6), c = all.slice(0, 99*8); let hits = [];
+    for(let i=0;i<c.length;i+=99){ rtMsg = `Berechne Fahrzeiten … ${Math.min(i+99,c.length)} von ${c.length} Orten`; drawNear(); if(i) await new Promise(r => setTimeout(r, 1100));   // Dienst schonen
+      const B = c.slice(i,i+99), j = await osrm('table/v1/driving/'+[A.p,...B.map(x => x.r)].map(xy).join(';'), 'sources=0&destinations='+B.map((_,n) => n+1).join(';')+'&annotations=duration,distance'); let near = 0;
+      B.forEach((x,n) => { const s = j.durations[0][n], m = j.distances ? j.distances[0][n] : null, road = (j.destinations[n].distance||0)/1000; if(s==null || road>=6) return; const to = s/60, dk = m==null ? null : m/1000; if((km ? dk : to) > max || (km && dk==null)) return; near++; x.L_.forEach(r => hits.push(Object.assign(r, {to, km:dk, road, det:to}))); });
+      if(!near && i>99*2) break; }
+    RT = {near:true, A, max, u:NE.u, hits, more:all.length-c.length}; neShow = 100; rtSort = 'to'; rtMsg = ''; rtBusy = false; $('#fpanel').hidden = true; setSheet('mid'); rtDraw(true); drawCrags(); renderChips(); renderList(); $('#list').scrollTop = 0;
+  } catch(e){ rtBusy = false; rtMsg = e.message || 'Das hat nicht geklappt.'; drawNear(); } }
+function neDraw(fit){ const L_ = rtList(), H = L.circleMarker(RT.A.p, {radius:9, color:'#fff', weight:3, fillColor:RCOL, fillOpacity:1, interactive:false}).addTo(routeLayer);
+  if(fit){ const b = L.latLngBounds([RT.A.p, ...L_.map(x => x.m.p)]); map.fitBounds(b.isValid() ? b.pad(.05) : b, {paddingTopLeft:[30,120], paddingBottomRight:[30, innerHeight*.4], maxZoom:12, animate:false}); }
+  const used = [];
+  [...L_].sort((x,y) => x.to-y.to).forEach(x => { const m = x.m, q = map.latLngToLayerPoint(m.p), full = used.length<150 && !used.some(u => Math.abs(u.x-q.x)<46 && Math.abs(u.y-q.y)<26), go = () => m.i==null ? openDetail(m.g) : openCrag(m.g,m.i);
+    if(full){ used.push(q); L.marker(m.p, {icon:L.divIcon({className:'', html:`<div class="rm" style="border-color:${COL[m.g.t]}">${x.to<100 ? Math.round(x.to)+'′' : dur(x.to).replace(' h','')}</div>`, iconSize:[42,22], iconAnchor:[21,11]}), title:m.k?m.k.n:m.g.n, zIndexOffset:500}).on('click', go).addTo(routeLayer); }
+    else L.circleMarker(m.p, {renderer:cragCanvas, bubblingMouseEvents:false, radius:5, color:'#fff', weight:1.5, fillColor:COL[m.g.t], fillOpacity:.95}).on('click', go).addTo(routeLayer); }); }
+const neDist = x => `${dur(x.to)}${x.km==null ? '' : ` · ${kmT(x.km)} km`}`;
+function neHtml(){ const L_ = rtList(), mx = RT.u==='km' ? RT.max+' km' : zMin(RT.max), nav = m => 'https://www.google.com/maps/dir/?' + new URLSearchParams({api:'1', destination:m.r.join(',')});
+  return `<div class="rth"><div><b>Rund um ${RT.A.me ? 'deinen Standort' : esc(RT.A.n)}</b><div class="hint">höchstens ${mx} Fahrt</div></div><button class="btn sm" data-rx>Beenden</button></div>
+    <div class="fr"><span class="hint" style="margin-right:auto">Sortieren</span><span class="seg"><button data-rs="to" class="${rtSort!=='km'?'on':''}">Fahrzeit</button><button data-rs="km" class="${rtSort==='km'?'on':''}">Kilometer</button></span></div>` +
+    (L_.length ? L_.slice(0,neShow).map(x => { const m = x.m, o = m.k || m.g, nm = m.k ? m.k.n : m.g.n, G = [...new Set([m.g, ...x.o.map(y => y.g)].map(g => g.n))];
+      return `<div class="rti"><button class="it" data-ri="${RT.hits.indexOf(x)}"><span class="sw" style="background:${COL[m.g.t]}"></span><span class="tx"><div class="nm">${esc(nm)}</div>
+        <div class="rg">${[m.k ? esc(G.slice(0,2).join(' + '))+(G.length>2?` + ${G.length-2}`:'') : esc(m.g.r), o.gr.length ? (grMin ? `${grSum(o.gr,grLo,grHi)}× ${grRange()}` : nR(grSum(o.gr),m.g)) : '', o.a.length ? aTxt(o.a) : '', o.z ? zTxt(o)+' Zustieg'+zSuf(o) : ''].filter(Boolean).join(' · ')}</div>${m.k&&(m.k.q==='ort'||m.k.q==='ref')||x.road>.8?`<div class="rg">${[m.k&&(m.k.q==='ort'||m.k.q==='ref')?'ungefähre Lage':'', x.road>.8?`${x.road.toFixed(1).replace('.',',')} km Luftlinie ab Straße`:''].filter(Boolean).join(' · ')}</div>`:''}</span><span class="dt">${dur(x.to)}${x.km==null?'':`<small>${kmT(x.km)} km</small>`}</span></button>
+        <a class="btn sm" href="${esc(nav(m))}" target="_blank" rel="noopener noreferrer" aria-label="Navigation zu ${esc(nm)} in Google Maps öffnen">Navi</a></div>`; }).join('') + (L_.length>neShow ? `<button class="btn" data-more style="width:calc(100% - 16px);margin:10px 8px;justify-content:center">Weitere ${L_.length-neShow} zeigen</button>` : '') : `<div class="empty"><b>Nichts gefunden.</b><p>Höchstens ${mx} Fahrt${fNames().length ? '. Aktiv: '+esc(fNames().join(', ')) : ''}</p></div>`) +
+    `<div class="hint" style="padding:8px">${RT.more>0?`Geprüft wurden die nächstgelegenen Orte. ${RT.more} weiter entfernte fehlen. `:''}Fahrzeiten ohne Verkehr bis zum Parkplatz, sonst bis zur Straße beim Klettergarten. Von OSRM (OpenStreetMap-Daten).</div>`; }
+function drawNear(){
+  loadPlaces();
+  $('#fpanel').innerHTML = `<div class="fr"><b>In der Nähe</b>${RT&&RT.near?'<button class="lnk" data-rx>Suche beenden</button>':''}</div>
+    <label class="fld">Von<span class="inl"><input id="neQ" list="rtL" value="${esc(NE.q)}" placeholder="Mein Standort" autocomplete="off" enterkeyhint="search"><button class="btn sm" data-nl>Mein Standort</button></span></label>
+    <div class="fr"><b>Fahrt höchstens</b><span class="seg">${[['min','Zeit'],['km','Strecke']].map(([v,t]) => `<button data-nu="${v}" class="${NE.u===v?'on':''}" aria-pressed="${NE.u===v}">${t}</button>`).join('')}</span></div>
+    <div class="fr"><span class="seg zs">${NEV[NE.u].map(n => `<button data-nm="${n}" class="${NE[NE.u]===n?'on':''}" aria-pressed="${NE[NE.u]===n}">${n}</button>`).join('')}</span><span class="hint">${NE.u}</span></div>
+    <button class="btn pri" data-ngo ${rtBusy?'disabled':''} style="width:100%;justify-content:center;margin-top:8px">${rtBusy?'Suche …':'Suchen'}</button><datalist id="rtL"></datalist>
+    <div class="hint" id="fNote" role="status" style="margin-top:8px">${esc(rtMsg) || 'Die Filter für Typ, Ausrichtung, Grad und Zustieg gelten mit. Beim Suchen gehen dein Startpunkt und die Koordinaten an den Routendienst OSRM, genaue Adressen auch an Nominatim (OpenStreetMap).'}</div>`; }
 let RT = null, rtMax = LS.get('rtMax', 30), rtSort = 'det', rtBusy = false, rtMsg = '', rtLoc = null;
 const rtF = Object.assign({a:'', b:''}, LS.get('rt', {}));
 const routeLayer = L.layerGroup().addTo(map), RCOL = '#c2187a';
@@ -506,12 +560,12 @@ async function rtSearch(){
       const t1 = await osrm('table/v1/driving/'+co, `sources=0&destinations=1;${id}`), t2 = await osrm('table/v1/driving/'+co, `sources=${id}&destinations=1`);
       base = t1.durations[0][0] ?? base;
       c.forEach((x,i) => { const s = t1.durations[0][i+1], e = t2.durations[i][0]; if(s==null || e==null) return; x.to = s/60; x.det = Math.max(0,(s+e-base)/60); x.road = (t1.destinations[i+1].distance||0)/1000; if(x.det<=rtMax && x.road<6) hits.push(x); }); }
-    RT = {A, B, ln, base:base/60, km:j.routes[0].distance/1000, hits, more:all.length-c.length};
+    if(rtSort==='km') rtSort = 'det'; RT = {A, B, ln, base:base/60, km:j.routes[0].distance/1000, hits, more:all.length-c.length};
     rtMsg = ''; rtBusy = false; $('#fpanel').hidden = true; setSheet('mid'); rtDraw(true); drawCrags(); renderChips(); renderList(); $('#list').scrollTop = 0;
   } catch(e){ rtBusy = false; rtMsg = e.message || 'Das hat nicht geklappt.'; drawRoute(); } }
 function rtClear(){ RT = null; routeLayer.clearLayers(); renderChips(); render(false); }
-const rtList = () => [...RT.hits].sort((x,y) => rtSort==='det' ? x.det-y.det : x.to-y.to);
-function rtDraw(fit){ routeLayer.clearLayers(); if(!RT) return; const ll = RT.ln.map(x => [x[1],x[0]]);
+const rtList = () => [...RT.hits].sort((x,y) => rtSort==='det' ? x.det-y.det : rtSort==='km' ? (x.km??1e9)-(y.km??1e9) : x.to-y.to);
+function rtDraw(fit){ routeLayer.clearLayers(); if(!RT) return; if(RT.near) return neDraw(fit); const ll = RT.ln.map(x => [x[1],x[0]]);
   L.polyline(ll, {color:'#fff', weight:8, opacity:.8, interactive:false}).addTo(routeLayer); const pl = L.polyline(ll, {color:RCOL, weight:4, interactive:false}).addTo(routeLayer);
   if(fit) map.fitBounds(pl.getBounds(), {paddingTopLeft:[30,120], paddingBottomRight:[30, innerHeight*.4], animate:false});
   const used = [];   // kleinster Umweg zuerst beschriftet; was sich überlappen würde, wird ein Punkt
@@ -536,10 +590,10 @@ function drawRoute(){
     <div class="fr"><b>Umweg höchstens</b><span class="seg">${[15,30,60,90].map(n => `<button data-rm="${n}" class="${rtMax===n?'on':''}">${n}</button>`).join('')}</span><span class="hint">min</span></div>
     <button class="btn pri" data-rgo ${rtBusy?'disabled':''} style="width:100%;justify-content:center;margin-top:8px">${rtBusy?'Suche …':'Suchen'}</button><datalist id="rtL"></datalist>
     <div class="hint" id="fNote" role="status" style="margin-top:8px">${esc(rtMsg) || 'Die Filter für Typ, Ausrichtung, Grad und Zustieg gelten mit. Beim Suchen gehen die Koordinaten an den Routendienst OSRM, genaue Adressen auch an Nominatim (OpenStreetMap).'}</div>`; }
-function rtKeep(){ if($('#rtA')){ rtF.a = $('#rtA').value; rtF.b = $('#rtB').value; } }
-$('#fpanel').addEventListener('keydown', e => { if(e.key==='Enter' && e.target.id==='rtB') rtSearch(); if(e.key==='Enter' && e.target.id==='rtA') $('#rtB').focus(); });
+function rtKeep(){ if($('#neQ')) NE.q = $('#neQ').value.trim();  if($('#rtA')){ rtF.a = $('#rtA').value; rtF.b = $('#rtB').value; } }
+$('#fpanel').addEventListener('keydown', e => { if(e.key==='Enter' && e.target.id==='neQ') neSearch(); if(e.key==='Enter' && e.target.id==='rtB') rtSearch(); if(e.key==='Enter' && e.target.id==='rtA') $('#rtB').focus(); });
 let fMode = 'asp';
-function drawPanel(){ fMode==='gr' ? drawGrade() : fMode==='rt' ? drawRoute() : fMode==='z' ? drawZ() : drawFilter(); }
+function drawPanel(){ fMode==='gr' ? drawGrade() : fMode==='rt' ? drawRoute() : fMode==='ne' ? drawNear() : fMode==='z' ? drawZ() : drawFilter(); }
 function sunNote(n){ if(fMode!=='asp') return; const e = $('#fNote'); if(!e || $('#fpanel').hidden) return;
   e.textContent = (!n && terrErr) || (sunMode && map.getZoom()<9 ? 'Zoome weiter hinein: Sonne und Schatten werden für den sichtbaren Ausschnitt berechnet.' : (dirOn.size||sunMode) && map.getZoom()>=9 ? `${n||0} passende Punkte im Ausschnitt` : 'Gebiete ohne bekannte Ausrichtung blendet der Filter aus.'); }
 function drawFilter(){
@@ -558,10 +612,14 @@ $('#fpanel').addEventListener('click', e => { const t = e.target.closest('button
   else if('zm' in t.dataset) zMax = +t.dataset.zm;
   else if('rm' in t.dataset){ rtKeep(); rtMax = +t.dataset.rm; drawRoute(); return; }
   else if('rgo' in t.dataset){ rtSearch(); return; }
-  else if('rx' in t.dataset){ rtKeep(); rtClear(); drawRoute(); return; }
+  else if('rx' in t.dataset){ rtKeep(); rtClear(); drawPanel(); return; }
+  else if('nu' in t.dataset){ rtKeep(); NE.u = t.dataset.nu; drawNear(); return; }
+  else if('nm' in t.dataset){ rtKeep(); NE[NE.u] = +t.dataset.nm; drawNear(); return; }
+  else if('nl' in t.dataset){ NE.q = 'Mein Standort'; drawNear(); return; }
+  else if('ngo' in t.dataset){ neSearch(); return; }
   else if('rl' in t.dataset){ rtKeep(); if(!navigator.geolocation){ toast('Standort nicht verfügbar'); return; } navigator.geolocation.getCurrentPosition(p => { rtLoc = [p.coords.latitude,p.coords.longitude]; rtF.a = 'Mein Standort'; if($('#rtB')) rtF.b = $('#rtB').value; drawRoute(); }, () => toast('Standort nicht verfügbar'), {timeout:15000, maximumAge:60000}); return; }
   terrFail.clear(); terrErr = ''; renderChips(); drawPanel(); render(false); });
-$('#fpanel').addEventListener('input', e => { if(e.target.id==='rtA' || e.target.id==='rtB') $('#rtL').innerHTML = placeSuggest(e.target.value).map(n => `<option value="${esc(n)}">`).join('');
+$('#fpanel').addEventListener('input', e => { if(['rtA','rtB','neQ'].includes(e.target.id)) $('#rtL').innerHTML = placeSuggest(e.target.value).map(n => `<option value="${esc(n)}">`).join('');
   if(e.target.id==='fHr'){ sunH = +e.target.value; $('#fH').textContent = hm(sunH*60); clearTimeout(qT); qT = setTimeout(() => { renderChips(); drawCrags(); }, 120); } });
 $('#fpanel').addEventListener('change', e => { if(e.target.id==='fD' && e.target.value){ sunD = e.target.value; drawCrags(); }
   if(['gLo','gHi','gMin'].includes(e.target.id)){ grLo = +$('#gLo').value; grHi = +$('#gHi').value; if(grLo>grHi){ if(e.target.id==='gLo') grHi = grLo; else grLo = grHi; } grMin = +$('#gMin').value; drawGrade(); renderChips(); render(false); } });
@@ -646,6 +704,7 @@ function pick(pt){
 }
 map.on('moveend', drawCrags);
 function renderList(){
+  if(RT && RT.near){ $('#cnt').textContent = `${RT.hits.length.toLocaleString('de-DE')} Klettergärten in der Nähe`; $('#cntLoc').textContent = RT.u==='km' ? `bis ${RT.max} km` : `bis ${zMin(RT.max)}`; $('#list').innerHTML = neHtml(); return; }
   if(RT){ $('#cnt').textContent = `${RT.hits.length} Gebiete entlang der Route`; $('#cntLoc').textContent = `bis ${rtMax} min Umweg`; $('#list').innerHTML = rtHtml(); return; }
   const nOff = DATA.filter(g=>g.f.some(isOffline)).length;
   $('#cnt').textContent = DATA.length ? `${visible.length} von ${DATA.length} Führern` : 'Keine Führerliste';
@@ -660,12 +719,12 @@ function renderList(){
       ${g.f.some(isOffline)?'<span class="bd loc">offline</span>':''}</button>`).join('')).join('');
 }
 function renderChips(){
-  $('#chips').innerHTML = `<button class="chip ${RT?'sel':''}" data-f="rt">⇄ Entlang der Route</button><button class="chip ${grMin?'sel':''}" data-f="gr">Grad${grMin?`: ${grRange()} · ab ${grMin}`:''}</button><button class="chip ${zMax?'sel':''}" data-f="z">Zustieg${zMax?`: bis ${zMin(zMax)}`:''}</button><button class="chip ${dirOn.size||sunMode?'sel':''}" data-f="asp">☀ Ausrichtung${dirOn.size?': '+aTxt(DIR.filter(d=>dirOn.has(d))):''}${sunMode?(sunMode==='sun'?' · sonnig ':' · schattig ')+hm(sunH*60):''}</button>` + Object.entries(TYP).map(([k,v]) => `<button class="chip ${typeOn.has(k)?'':'off'}" data-t="${k}"><span class="dot" style="background:${COL[k]}"></span>${v}</button>`).join('') +
+  $('#chips').innerHTML = `<button class="chip ${RT&&RT.near?'sel':''}" data-f="ne">◎ In der Nähe${RT&&RT.near?`: ${RT.u==='km'?RT.max+' km':zMin(RT.max)}`:''}</button><button class="chip ${RT&&!RT.near?'sel':''}" data-f="rt">⇄ Entlang der Route</button><button class="chip ${grMin?'sel':''}" data-f="gr">Grad${grMin?`: ${grRange()} · ab ${grMin}`:''}</button><button class="chip ${zMax?'sel':''}" data-f="z">Zustieg${zMax?`: bis ${zMin(zMax)}`:''}</button><button class="chip ${dirOn.size||sunMode?'sel':''}" data-f="asp">☀ Ausrichtung${dirOn.size?': '+aTxt(DIR.filter(d=>dirOn.has(d))):''}${sunMode?(sunMode==='sun'?' · sonnig ':' · schattig ')+hm(sunH*60):''}</button>` + Object.entries(TYP).map(([k,v]) => `<button class="chip ${typeOn.has(k)?'':'off'}" data-t="${k}"><span class="dot" style="background:${COL[k]}"></span>${v}</button>`).join('') +
     `<button class="chip ${onlyFav?'sel':''}" data-f="fav">★ Favoriten</button><button class="chip ${onlyLocal?'sel':''}" data-f="loc">Nur offline</button>`;
 }
 $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if(!b) return;
   if(b.dataset.t){ const t=b.dataset.t; typeOn.has(t)?typeOn.delete(t):typeOn.add(t); if(!typeOn.size) typeOn=new Set(Object.keys(TYP)); LS.set('types',[...typeOn]); }
-  if(['asp','gr','rt','z'].includes(b.dataset.f)){ rtKeep(); const same = fMode===b.dataset.f && !$('#fpanel').hidden; fMode = b.dataset.f; $('#fpanel').hidden = same; if(!same) drawPanel(); return; }
+  if(['asp','gr','rt','z','ne'].includes(b.dataset.f)){ rtKeep(); const same = fMode===b.dataset.f && !$('#fpanel').hidden; fMode = b.dataset.f; $('#fpanel').hidden = same; if(!same){ if(!rtBusy) rtMsg = ''; drawPanel(); } return; }
   if(b.dataset.f==='fav') onlyFav=!onlyFav; if(b.dataset.f==='loc') onlyLocal=!onlyLocal;
   renderChips(); render(false); });
 $('#q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => render(true), 250); });
@@ -697,7 +756,7 @@ const qTxt = k => k.q==='ort'||k.q==='ref' ? ' <small>· ungefähre Lage</small>
 const fileHtml = (g, f, fi, pg) => { const off = isOffline(f), k = fkey(f);
     return `<div class="file">${f.lbl?`<div style="font-weight:600;font-size:14px;margin-bottom:2px">${esc(f.lbl)}</div>`:''}
       <div class="fn">${esc(f.path||f.name)}${f.mb?' · '+f.mb+' MB':''}${off?' · <b>offline gespeichert</b>':''}</div><div class="row">
-      ${canOpen(f) ? `<button class="btn ok" data-view="${fi}" data-pg="${pg||1}">${pg?`Topo öffnen, S. ${pg}`:'Öffnen'}${!off&&gdCan(f)?' (Drive)':''}</button>` : ''}
+      ${pg && lightCan(f,pg) ? `<button class="btn ok" data-view="${fi}" data-pg="${pg}">Topo öffnen, S. ${pg}</button><button class="btn" data-view="${fi}" data-pg="${pg}" data-full>Ganzer Führer</button>` : canOpen(f) ? `<button class="btn ok" data-view="${fi}" data-pg="${pg||1}" data-full>${pg?`Topo öffnen, S. ${pg}`:'Öffnen'}${!off&&gdCan(f)?' (Drive)':''}</button>` : ''}
       ${!off && (gdCan(f)||dirOk) ? `<button class="btn" data-save="${fi}">Offline speichern</button>` : ''}
       ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
       ${off && !pg ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; };
@@ -713,9 +772,10 @@ function showGuide(g){ if(!g.k.length) return; const h = sheetH(), bb = L.latLng
 /* Ein einzelner Klettergarten */
 function openCrag(g, i, fly){
   const k = g.k[i]; if(!k) return openDetail(g); cur = g; const f = g.f[k.fi];
-  $('#dBody').innerHTML = `<h3>${esc(k.n)}</h3><div class="meta">Klettergarten${qTxt(k)} · ${esc([g.r, landName(g.c)].filter(Boolean).join(' · '))}</div>
+  $('#dBody').innerHTML = `<h3>${esc(k.n)}</h3><div class="meta">Klettergarten${qTxt(k)} · ${esc([g.r, landName(g.c)].filter(Boolean).join(' · '))}</div>${(h => h ? `<div class="nd">${neDist(h)} ab ${RT.A.me ? 'deinem Standort' : esc(RT.A.n)}</div>` : '')(RT && RT.near && RT.hits.find(x => (x.m.g===g && x.m.i===i) || x.o.some(y => y.g===g && y.i===i)))}
     <button class="btn all" data-all><span class="sw" style="background:${COL[g.t]}"></span><span>${esc(g.n)}${g.k.length>1?`<small>Alle ${g.k.length} Klettergärten im Führer</small>`:'<small>Zum Führer</small>'}</span><b aria-hidden="true">›</b></button>
     ${f ? fileHtml(g,f,k.fi,k.pg) : ''}${cragRow(g,k,i,false,true)}`;
+  if(f && k.pg) lpWarm(f, k.pg);   // erste Seite schon holen, rund 100 kB
   showDetail({g,i}, () => openCrag(g,i)); openSun(i); openGr(i); estOne(k,i);
   if(fly) map.setView(k.p, Math.max(map.getZoom(),13), {animate:false}); keepSeen(k.p);
 }
@@ -757,7 +817,7 @@ function openSun(i, toggle){ const row = $('#crag'+i); if(!row) return; const o 
 $('#dClose').onclick = closeDetail;
 map.on('click', e => pick(e.containerPoint));
 $('#list').addEventListener('click', e => {
-  if(e.target.closest('[data-rx]')){ rtClear(); return; } const rs = e.target.closest('[data-rs]'); if(rs){ rtSort = rs.dataset.rs; renderList(); return; }
+  if(e.target.closest('[data-rx]')){ rtClear(); return; } if(e.target.closest('[data-more]')){ neShow += 200; const t = $('#list').scrollTop; renderList(); $('#list').scrollTop = t; return; } const rs = e.target.closest('[data-rs]'); if(rs){ rtSort = rs.dataset.rs; renderList(); return; }
   const ri = e.target.closest('[data-ri]'); if(ri){ const m = RT.hits[+ri.dataset.ri].m; m.i==null ? openDetail(m.g, true) : openCrag(m.g, m.i, true); setSheet('min'); return; } if(e.target.closest('a')) return;
   const it = e.target.closest('.it'); if(it){ openDetail(byId(it.dataset.id), true); setSheet('min'); } });
 $('#dBody').addEventListener('click', async e => {
@@ -769,7 +829,7 @@ $('#dBody').addEventListener('click', async e => {
   const fl = e.target.closest('[data-fly]'); if(fl){ map.setView(cur.k[+fl.dataset.fly].p, 14, {animate:false}); openCrag(cur, +fl.dataset.fly); return; }
   const gb = e.target.closest('[data-gr]'); if(gb){ openGr(+gb.dataset.gr, true); return; }
   const su = e.target.closest('[data-sun]'); if(su){ openSun(+su.dataset.sun, true); return; }
-  const v = e.target.closest('[data-view]'); if(v){ openViewer(cur, +v.dataset.view, +v.dataset.pg); return; }
+  const v = e.target.closest('[data-view]'); if(v){ openViewer(cur, +v.dataset.view, +v.dataset.pg, 'full' in v.dataset); return; }
   const sv = e.target.closest('[data-save]'); if(sv){ await saveOffline(cur.f[+sv.dataset.save]); redo(); return; }
   const d = e.target.closest('[data-del]'); if(d){ await dbDel('pdf', d.dataset.del); await refreshOffline(); redo(); toast('Offline-Kopie entfernt'); }
 });
@@ -798,8 +858,44 @@ let vDoc = null, vPage = 1, vZoom = 1, vRender = null;
 function pdfOpen(src){
   class T extends pdfjsLib.PDFDataRangeTransport { requestDataRange(b,e){ src.read(b,e).then(buf => this.onDataRange(b, buf)).catch(()=>{}); } }
   return pdfjsLib.getDocument({range:new T(src.size, src.head), length:src.size, rangeChunkSize:262144, disableAutoFetch:true, disableStream:true}).promise; }
-async function openViewer(g, fi, pg){
-  const f = g.f[fi]; if(!f) return;
+/* ---------- Schnellansicht ----------
+ * Holt genau die gebrauchten Seiten: eine Anfrage je Seite statt Verzeichnis und Seitenbaum des ganzen PDFs.
+ * Gesehene Seiten bleiben auf dem Gerät (höchstens LP_MAX) und gehen danach auch ohne Netz. */
+const LP_MAX = 600, lpJobs = new Map(); let vL = null;
+const tpParts = f => { for(const n of [f.name, ...f.alt]){ const p = tpMap.get(slug(n)); if(p) return p; } return null; };
+const tpFor = (f, pg) => (tpParts(f) || []).find(x => pg>=x.a && pg<=x.b) || null;
+const lightCan = (f, pg) => gdAuthOk() && !isOffline(f) && !!tpFor(f, pg||1);
+const tpRead = async (id, a, b) => { const r = await gdFetch('files/'+id, {alt:'media'}, {Range:`bytes=${a}-${b-1}`}), u = new Uint8Array(await r.arrayBuffer()); return r.status===206 ? u : u.slice(a, b); };
+const tpHeads = new Map();
+function tpHead(x){   // Seitenverzeichnis eines Pakets: {n: Seiten im ganzen Führer, at: Seite -> [Anfang, Ende]}
+  if(!tpHeads.has(x.id)) tpHeads.set(x.id, (async () => { const c = await dbGet('kv','lh:'+x.id); let j = c;
+    if(!j){ let u = await tpRead(x.id, 0, Math.min(x.size||8192, 8192)); if(String.fromCharCode(...u.slice(0,4))!=='TPK1') throw new Error('Paket nicht lesbar'); const l = new DataView(u.buffer, u.byteOffset).getUint32(4, true); if(u.length < 8+l) u = await tpRead(x.id, 0, 8+l);
+      j = JSON.parse(new TextDecoder().decode(u.slice(8, 8+l))); j.o = 8+l; dbPut('kv','lh:'+x.id, j).catch(()=>{}); }
+    const at = new Map(); let o = j.o; j.p.forEach((n,i) => { at.set(n, [o, o+j.l[i]]); o += j.l[i]; }); return {n:j.n, s:j.s, at}; })().catch(e => { tpHeads.delete(x.id); throw e; }));
+  return tpHeads.get(x.id); }
+async function lpKeep(k, blob){ try { await dbPut('kv', k, blob); const L_ = LS.get('lp', []).filter(x => x!==k); L_.push(k); while(L_.length > LP_MAX) dbDel('kv', L_.shift()).catch(()=>{}); LS.set('lp', L_); } catch(e){} }
+/* Eine Seite als Bild. null = Seite ist in keinem Paket. */
+function lpGet(f, n){ const x = tpFor(f, n); if(!x) return Promise.resolve(null); const k = 'lp:'+x.id+':'+n; if(lpJobs.has(k)) return lpJobs.get(k);
+  const job = (async () => { const c = await dbGet('kv', k); if(c) return c; const h = await tpHead(x), r = h.at.get(n); if(!r || (h.s && f.size && h.s!==f.size)) return null;
+    const b = new Blob([await tpRead(x.id, r[0], r[1])], {type:'image/webp'}); lpKeep(k, b); return b; })().finally(() => lpJobs.delete(k));
+  lpJobs.set(k, job); return job; }
+const lpWarm = (f, n) => { if(f && lightCan(f, n)) lpGet(f, n).catch(()=>{}); };
+async function showLight(n, back){
+  const v = vL, run = ++v.run; $('#vmsg').textContent = ''; if(vPage!==n || !v.img) $('#vcan').style.opacity = '.35';
+  let b, im; try { b = await lpGet(v.f, n); if(b){ if(vL!==v || run!==v.run) return; im = await createImageBitmap(b); } } catch(e){ if(vL!==v || run!==v.run) return; $('#vcan').style.opacity = '1';
+    if(back){ $('#vpg').value = vPage; toast(netErr(e)); return; } $('#vmsg').textContent = netErr(e); return; }
+  if(vL!==v || run!==v.run){ if(im) im.close(); return; }
+  if(!b) return openViewer(v.g, v.fi, n, true);   // nicht im Paket: ganzer Führer an derselben Stelle
+  vPage = n; $('#vpg').value = n; v.img = true; const h = await tpHead(tpFor(v.f, n)).catch(() => null); if(h) v.n = h.n; $('#vtot').textContent = v.n ? '/ '+v.n : '';
+  const c = $('#vcan'), w = ($('#vscroll').clientWidth-20)*vZoom; c.width = im.width; c.height = im.height; c.getContext('2d').drawImage(im,0,0); c.style.width = w+'px'; c.style.height = (w*im.height/im.width)+'px'; im.close();
+  c.style.display = 'block'; c.style.opacity = '1'; $('#vscroll').scrollTop = 0; $('#vscroll').scrollLeft = 0;
+  for(const m of [n+1, n+2, n-1]) if(m>0) lpWarm(v.f, m); }
+const vN = () => vL ? (vL.n || 1e9) : vDoc ? vDoc.numPages : 0;
+$('#vFull').onclick = () => { if(vL) openViewer(vL.g, vL.fi, vPage, true); };
+async function openViewer(g, fi, pg, full){
+  const f = g.f[fi]; if(!f) return; vL = null; $('#vFull').hidden = true;
+  if(!full && lightCan(f, pg||1)){ vRun++; if(vDoc){ vDoc.destroy(); vDoc = null; } vVp = null; vMark = ''; $('#vhl').innerHTML = ''; $('#vfind').hidden = true; $('#vtitle').textContent = g.n; $('#viewer').classList.add('open'); $('#vcan').style.display = 'none'; $('#vtot').textContent = '';
+    vZoom = 1; vPage = pg||1; $('#vpg').value = vPage; vL = {g, fi, f, n:0, run:0, img:false}; $('#vFull').hidden = false; await showLight(vPage); if(vL && !vL.img && !$('#vmsg').textContent) $('#vmsg').textContent = 'Seite wird geladen …'; return; }
   vRun++; vTxt = null; vKey = fkey(f)+'|'+f.size; vHits = []; vHi = -1; vMark = ''; vVp = null; $('#vhl').innerHTML = ''; $('#vq').value = ''; $('#vst').textContent = ''; $('#vres').innerHTML = ''; $('#vfind').hidden = true;
   $('#vtitle').textContent = g.n; $('#viewer').classList.add('open'); $('#vmsg').textContent = 'Topo wird geöffnet …'; $('#vcan').style.display = 'none';
   let src;
@@ -829,7 +925,7 @@ function pageText(tc, back){
     pr = {x:M[4]+M[0]/fs*x.width, y:M[5]+M[1]/fs*x.width, u:[M[0]/fs,M[1]/fs], hy:/\p{L}[-­‐]\s*$/u.test(x.str)}; });
   return t; }
 const qRe = q => { const e = tnorm(q).trim().replace(/[+]/g,'\\+').replace(/ /g,' ?'); if(!e) return null; const sh = q.trim().length<=3; return new RegExp(sh ? `(?<![\\p{L}\\p{N}])${e}(?![\\p{L}\\p{N}+])` : e, 'gu'); };
-function vFindOpen(on){ $('#vfind').hidden = !on; if(on){ $('#vq').focus(); $('#vq').select(); } else { vRun++; vMark = ''; vHl(); } }
+function vFindOpen(on){ if(on && vL){ toast('Textsuche öffnet den ganzen Führer'); openViewer(vL.g, vL.fi, vPage, true).then(() => vFindOpen(true)); return; } $('#vfind').hidden = !on; if(on){ $('#vq').focus(); $('#vq').select(); } else { vRun++; vMark = ''; vHl(); } }
 async function vSearch(){
   const q = $('#vq').value.trim(), re = qRe(q), run = ++vRun; vHits = []; vHi = -1; vQ = q; if(!vDoc || !re || q.length<2){ $('#vst').textContent = !vDoc ? 'Topo ist noch nicht geladen.' : q ? 'Mindestens 2 Zeichen.' : ''; $('#vres').innerHTML = ''; vMark=''; vHl(); return; }
   const doc = vDoc, N = doc.numPages, key = vKey; vMark = q; vHl();
@@ -870,8 +966,8 @@ $('#vq').addEventListener('focus', () => { $('#vres').hidden = false; });
 $('#vq').addEventListener('keydown', e => { e.stopPropagation(); if(e.key==='Enter'){ e.preventDefault(); if(vQ===$('#vq').value.trim() && vHits.length) vGo(vHi+1); else { clearTimeout(vT); vSearch(); } } if(e.key==='Escape') vFindOpen(false); });
 $('#vres').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if(b) vGo(+b.dataset.h); });
 async function showPage(n, hit){
-  if(!vDoc) return; vPage = n; $('#vpg').value = n; $('#vmsg').textContent = ''; $('#vcan').style.opacity = '.35';
-  try { if(vRender) vRender.cancel(); const p = await vDoc.getPage(n);
+  if(vL) return showLight(n, true); if(!vDoc) return; vPage = n; $('#vpg').value = n; $('#vmsg').textContent = ''; $('#vcan').style.opacity = '.35';
+  try { if(vRender) vRender.cancel(); const doc = vDoc, p = await doc.getPage(n); if(vL || doc!==vDoc) return;
     const w = $('#vscroll').clientWidth - 20, b = p.getViewport({scale:1}), s = (w/b.width)*vZoom, dpr = Math.min(window.devicePixelRatio||1, 2);
     const vp = p.getViewport({scale:s*dpr}), c = $('#vcan'); c.width = vp.width; c.height = vp.height; c.style.width = (vp.width/dpr)+'px'; c.style.height = (vp.height/dpr)+'px';
     $('#vhl').innerHTML = ''; vRender = p.render({canvasContext:c.getContext('2d'), viewport:vp}); await vRender.promise; vRender = null;
@@ -879,22 +975,22 @@ async function showPage(n, hit){
     if(n < vDoc.numPages) vDoc.getPage(n+1).catch(()=>{});   // nächste Seite schon vorladen
   } catch(err){ if(err && err.name==='RenderingCancelledException') return; $('#vmsg').textContent = 'Seite konnte nicht angezeigt werden.'; }
 }
-$('#vClose').onclick = () => { vRun++; $('#viewer').classList.remove('open'); };
+$('#vClose').onclick = () => { vRun++; vL = null; $('#viewer').classList.remove('open'); };
 /* Wischen: nach links = nächste Seite, nach rechts = vorige. Bei Zoom erst am Rand umblättern. */
 let sx = null, sy0 = null, st0 = 0;
 $('#vscroll').addEventListener('touchstart', e => { if(e.touches.length!==1){ sx = null; return; } sx = e.touches[0].clientX; sy0 = e.touches[0].clientY; st0 = Date.now(); }, {passive:true});
 $('#vscroll').addEventListener('touchmove', e => { if(e.touches.length!==1) sx = null; }, {passive:true});
 $('#vscroll').addEventListener('touchend', e => {
-  if(sx===null || !vDoc) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy0; sx = null;
+  if(sx===null || !vN()) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy0; sx = null;
   if(Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)*1.5 || Date.now()-st0 > 800) return;
   const sc = $('#vscroll'), atL = sc.scrollLeft <= 2, atR = sc.scrollLeft + sc.clientWidth >= sc.scrollWidth - 2;
   if(dx < 0 && atR) $('#vNext').click(); else if(dx > 0 && atL) $('#vPrev').click();
 }, {passive:true});
 $('#vPrev').onclick = () => vPage>1 && showPage(vPage-1);
-$('#vNext').onclick = () => vDoc && vPage<vDoc.numPages && showPage(vPage+1);
+$('#vNext').onclick = () => vPage<vN() && showPage(vPage+1);
 $('#vIn').onclick = () => { vZoom = Math.min(vZoom*1.4, 5); showPage(vPage); };
 $('#vOut').onclick = () => { vZoom = Math.max(vZoom/1.4, .5); showPage(vPage); };
-$('#vpg').addEventListener('change', e => { const n = parseInt(e.target.value,10); if(vDoc && n>=1 && n<=vDoc.numPages) showPage(n); else e.target.value = vPage; });
+$('#vpg').addEventListener('change', e => { const n = parseInt(e.target.value,10); if(n>=1 && n<=vN()) showPage(n); else e.target.value = vPage; });
 document.addEventListener('keydown', e => { if(!$('#viewer').classList.contains('open')) return;
   if((e.ctrlKey||e.metaKey) && e.key==='f'){ e.preventDefault(); vFindOpen(true); return; } if(/INPUT/.test(e.target.tagName)) return;
   if(e.key==='ArrowRight') $('#vNext').click(); if(e.key==='ArrowLeft') $('#vPrev').click(); if(e.key==='Escape') $('#vClose').click(); });
@@ -1127,6 +1223,7 @@ const TSTEPS = [
   {t:'Suchen', x:() => `Tippe oben ins Suchfeld und gib einen Namen ein, zum Beispiel <b>${esc(T.d.k.n)}</b>.`, pre:() => {}, el:() => $('#q'), ok:() => norm($('#q').value).length>2, yes:'Es bleiben nur passende Führer übrig. Zieh unten die Liste hoch, um sie zu sehen.'},
   {t:'Nach Grad filtern', x:() => 'Tippe auf <b>Grad</b> und wähle zum Beispiel von 7a bis 7a. Dann bleiben nur Klettergärten mit solchen Routen übrig.', pre:() => map.setView(T.d.k.p, 9, {animate:false}), el:() => fpOpen('gr') || $('#chips [data-f=gr]'), ok:() => grMin>0, yes:'Der Filter ist an. Auf der Karte stehen nur noch passende Punkte.'},
   {t:'Nach Sonne und Ausrichtung filtern', x:() => 'Tippe auf <b>☀ Ausrichtung</b> und dann auf „Südseitig“. Das ist praktisch an kalten Tagen.', pre:() => {}, el:() => fpOpen('asp') || $('#chips [data-f=asp]'), ok:() => dirOn.size || sunMode, yes:'Mit „sonnig“ oder „schattig“ kannst du auch nach der Uhrzeit filtern.'},
+  {t:'In der Nähe', x:() => 'Tippe auf <b>◎ In der Nähe</b>. Du wählst, wie weit du fahren willst, und siehst zu jedem Klettergarten Fahrzeit und Kilometer.', pre:() => {}, el:() => fpOpen('ne') || $('#chips [data-f=ne]'), ok:() => !!fpOpen('ne'), yes:'Erst wenn du auf „Suchen“ tippst, wird gesucht.'},
   {t:'Entlang der Route', x:() => 'Tippe auf <b>⇄ Entlang der Route</b>. Mit Start und Ziel findest du Gebiete mit wenig Umweg.', pre:() => {}, el:() => fpOpen('rt') || $('#chips [data-f=rt]'), ok:() => !!fpOpen('rt'), yes:'Erst wenn du auf „Suchen“ tippst, gehen Koordinaten an den Routendienst.'},
   {t:'Topo öffnen', x:() => 'Hier öffnest du das PDF auf der richtigen Seite oder speicherst es offline. Im geöffneten Topo kannst du blättern und über die Lupe nach Text suchen.', pre:() => openCrag(T.d.g, T.d.i), el:() => $('#dBody .file'), see:1},
   {t:'Fertig', x:() => 'Legende und Rundgang findest du jederzeit hinter dem Ordner-Symbol oben rechts. Dort nimmst du auch neue Topos auf.', pre:() => closeDetail(), el:() => $('#btnLib'), go:'Rundgang beenden'}];
@@ -1200,7 +1297,7 @@ $('#btnLoc').onclick = () => {
   const ad = await dbGet('kv','adds'); if(ad && ad.guides) ADD = ad;
   const saved = await dbGet('kv','index'); if(saved){ try { setIndex(saved); } catch(e){} }
   const te = await dbGet('kv','terr'); if(Array.isArray(te)) te.forEach(([k,v]) => terr.set(k,v)); terrSaved = terr.size;
-  const gl = await dbGet('kv','gdList'); if(gl && gl.files) gdMap = new Map(gl.files);
+  const gl = await dbGet('kv','gdList'); if(gl && gl.files){ gdMap = new Map(gl.files); tpMap = new Map(gl.tp || []); }
   const gi = await dbGet('kv','gdIdx'); if(gi && gi.sig) Object.assign(GI, gi);
   loadGis();
   const h = await dbGet('kv','dir'); if(h && h.queryPermission){ dir = h; try { dirOk = (await h.queryPermission({mode:'read'}))==='granted'; } catch(e){} if(dirOk) await loadIndexFromDir(); }
