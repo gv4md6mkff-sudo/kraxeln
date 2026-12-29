@@ -47,7 +47,8 @@ button:focus-visible,.btn:focus-visible,.chip:focus-visible{outline:2px solid va
 .it .rg{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bd{font-size:11px;padding:2px 6px;border-radius:6px;background:#eee7d8;color:var(--mute);flex:none}
 .bd.loc{background:#e2efe4;color:#2f6b3c}
-.empty{padding:24px;text-align:center;color:var(--mute)}
+#fNote{margin-top:6px}
+.empty{padding:24px;text-align:center;color:var(--mute)}.empty b{color:var(--ink)}.empty p{margin:6px 0 14px}.empty .btn{justify-content:center}
 
 #detail{position:fixed;z-index:30;left:0;right:0;bottom:0;background:var(--card);border-radius:18px 18px 0 0;
   box-shadow:0 -8px 30px rgba(0,0,0,.2);padding:14px 18px calc(18px + var(--safe-b));max-height:80vh;overflow-y:auto;
@@ -90,7 +91,7 @@ h4{margin:16px 0 6px;font-size:15px}
 .box h3{margin:0 0 6px;font-size:19px}
 .box p{margin:6px 0 12px;color:#45413a;font-size:14px}
 .box ol{padding-left:20px;margin:6px 0 12px;font-size:14px;color:#45413a}
-.stat{background:#f3eee3;border-radius:10px;padding:10px 12px;font-size:14px;margin:10px 0}
+.stat{background:#f3eee3;border-radius:10px;padding:10px 12px;font-size:14px;margin:10px 0}.stat>.btn{margin-top:8px}
 .bar2{height:6px;background:#e6dfcf;border-radius:3px;overflow:hidden;margin-top:6px}
 .bar2 i{display:block;height:100%;background:#2f6b3c;width:0}
 details{margin-top:10px;font-size:13px;color:var(--mute)}
