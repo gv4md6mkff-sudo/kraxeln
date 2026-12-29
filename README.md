@@ -51,7 +51,13 @@ Tippe oben auf „☀ Ausrichtung“. Du kannst nach Himmelsrichtungen filtern (
 
 Die Ausrichtung stammt aus den Führern (`a` im Index, z. B. `"S SW"`). Einzelne Angaben kommen aus dem Internet (`aw: 1`), die App zeigt dort „Web“. Fehlt beides, zeigt sie einen grauen Kompass mit „≈“: Das ist nur die grobe Hangrichtung aus dem Höhenmodell. In einer Stichprobe lag sie bei jedem dritten Gebiet deutlich daneben, darum zählt sie nicht für den Filter. Sonnenzeiten berücksichtigen den Schatten der Berge bis 22 km Entfernung, aber keine Bäume, Wolken oder Nachbarblöcke. Bei Bouldergebieten zählt nur das Gelände.
 
-Hohle Punkte auf der Karte haben eine ungefähre Lage (`q`: `ort` = Ortsmitte, `ref` = gleicher Name in einem anderen Führer). `park` ist der Parkplatz, `pk` der Parkplatz zu einer Wand.
+Wo ein Führer keine Lage nennt, stammt sie bei einzelnen Gebieten von camptocamp.org (CC BY-SA), climbingaway.fr oder Wikipedia. Hohle Punkte auf der Karte haben eine ungefähre Lage (`q`: `ort` = Ortsmitte, `ref` = gleicher Name in einem anderen Führer). `park` ist der Parkplatz, `pk` der Parkplatz zu einer Wand.
+
+## Zustieg und Parkplatz
+
+Bei jedem Klettergarten steht die Zustiegszeit aus dem Führer (`z` im Index, Minuten: `"15"` oder `"10-20"`). `zq: "t"` heißt: aus dem Fließtext oder einer Wegskizze gelesen, die App schreibt „ca.“. `zq: "b"` heißt: Der Führer nennt nur die Zeit ab Bus oder Bahn. `zq: "h"` heißt: Die Zeit gilt ab Hütte oder Bergstation, sie zählt darum nicht im Filter. Mit „Zustieg“ oben auf der Karte filterst du nach der Gehzeit. Bei Spannen zählt der größere Wert.
+
+„Navi zum Parkplatz“ öffnet Google Maps mit dem Parkplatz als Ziel. Er steht als `pk` im Index. Bei `q: "park"` nennt der Führer nur den Parkplatz, dann liegt schon der Punkt auf der Karte dort. Kennt der Führer keinen Parkplatz, führt die Navigation zur Wand, und „Parkplätze suchen“ öffnet die Umgebungssuche.
 
 ## Schwierigkeiten
 
@@ -61,7 +67,7 @@ Die Zahlen sind automatisch aus dem Text der Topos gezählt (`gr` im Index, z. B
 
 ## Entlang der Route
 
-Start und Ziel eintragen, den größten Umweg wählen, „Suchen“ tippen. Die Liste zeigt die Gebiete mit dem kleinsten Umweg zuerst. Der Umweg ist die zusätzliche Fahrzeit für Hin- und Rückweg zur Strecke, ohne Verkehr. Filter für Typ, Ausrichtung und Grad gelten mit. „Navi“ öffnet die Route mit Zwischenstopp in Google Maps. OSRM ist ein kostenloser Demo-Dienst ohne Garantie, gedacht für wenige Abfragen.
+Start und Ziel eintragen, den größten Umweg wählen, „Suchen“ tippen. Die Liste zeigt die Gebiete mit dem kleinsten Umweg zuerst. Der Umweg ist die zusätzliche Fahrzeit für Hin- und Rückweg zur Strecke, ohne Verkehr. Filter für Typ, Ausrichtung, Grad und Zustieg gelten mit. „Navi“ öffnet die Route mit Zwischenstopp in Google Maps. OSRM ist ein kostenloser Demo-Dienst ohne Garantie, gedacht für wenige Abfragen.
 
 ## Google Drive einrichten (einmalig, kostenlos)
 
