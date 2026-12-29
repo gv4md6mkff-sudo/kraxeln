@@ -59,6 +59,8 @@ Bei jedem Klettergarten steht die Zustiegszeit aus dem Führer (`z` im Index, Mi
 
 „Navi zum Parkplatz“ öffnet Google Maps mit dem Parkplatz als Ziel. Er steht als `pk` im Index. Bei `q: "park"` nennt der Führer nur den Parkplatz, dann liegt schon der Punkt auf der Karte dort. Kennt der Führer keinen Parkplatz, führt die Navigation zur Wand, und „Parkplätze suchen“ öffnet die Umgebungssuche.
 
+`pq` kennzeichnet Parkplätze, die nicht im Führer stehen: `pq: "v"` ist ein Parkplatz aus OpenStreetMap, der zum Fußweg passt. `pq: "w"` ist die Stelle, an der der Fußweg eine öffentliche Straße erreicht. Beide sind geschätzt, die App schreibt „vermutet“ oder „geschätzt“ dazu.
+
 ## Schwierigkeiten
 
 Jeder Klettergarten zeigt, wie viele Routen es je Grad gibt. Tippe auf „34 Routen 6a–8b“ für die Verteilung als Balken. Volle Grade enthalten das „+“: 6b steht für 6b und 6b+. Der Filter „Grad“ zeigt nur Gebiete mit genug passenden Routen, z. B. mindestens fünf 7a.
