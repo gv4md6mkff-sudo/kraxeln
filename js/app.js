@@ -63,7 +63,7 @@ function setIndex(json){
   DATA = list.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
     src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
     f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||'', alt:(Array.isArray(f.alt)?f.alt:[]).map(String)})),
-    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), aw:!!k.aw, gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null, z:zPar(k.z), zq:k.zq||''})),
+    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), aw:!!k.aw, gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null, pq:k.pk&&(k.pq==='v'||k.pq==='w')?k.pq:'', z:zPar(k.z), zq:k.zq||''})),
     gs:g.gs||'F', gq:g.gq||'', gr:parseGr(g.gr,g.gs), cc:g.cc&&ccPath('condicaster.wtf/'+g.cc)||'', a:asp(g.a), aq:g.aq||'', sun:g.sun||'', pk:Array.isArray(g.pk)?g.pk:null,
     s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0, a:asp(x.a), gr:parseGr(x.gr,g.gs), gm:x.gm||0}))
   })).filter(g => g.p.length || g.k.length);
@@ -508,9 +508,9 @@ function ccWire(el, p, nm, redraw){
     i.oninput = () => { const u = ccPath(i.value); if(!u){ if(i.value.length>20) toast('Das ist keine Gebietsseite von CondiCaster'); return; }
       const c = LS.get('cc',{}); c[tkey(p)] = {p, u}; LS.set('cc', c); toast('Link gemerkt'); redraw(); }; }; }
 /* Sonnenbalken in der Detailansicht */
-async function sunBox(el, g, p, a, pk, nm, q){
+async function sunBox(el, g, p, a, pk, nm, q, pq){
   const tz = tzOf(g,p), wall = g.t==='B' ? [] : a, nav = pk || p, isP = !!pk || q==='park', gm = (x, w) => `https://www.google.com/maps/dir/?api=1&destination=${x.join(',')}${w?'&travelmode=walking':''}`;
-  const links = () => `<div class="row"><a class="btn sm nav" href="${gm(nav)}" target="_blank" rel="noopener noreferrer">${isP?'<i class="pp">P</i>Navi zum Parkplatz':'Navi hierher'}</a>${pk ? `<a class="btn sm" href="${gm(p,true)}" target="_blank" rel="noopener noreferrer">Zu Fuß zur Wand</a>` : isP ? '' : `<a class="btn sm" href="https://www.google.com/maps/search/parking/@${p.join(',')},15z" target="_blank" rel="noopener noreferrer">Parkplätze suchen</a>`}${ccHtml(p,nm)}</div>`;
+  const links = () => `<div class="row"><a class="btn sm nav" href="${gm(nav)}" target="_blank" rel="noopener noreferrer">${isP?`<i class="pp${pq?' v':''}">P</i>${pq==='w'?'Navi zum Wegbeginn (geschätzt)':pq?'Navi zum Parkplatz (vermutet)':'Navi zum Parkplatz'}`:'Navi hierher'}</a>${pk ? `<a class="btn sm" href="${gm(p,true)}" target="_blank" rel="noopener noreferrer">Zu Fuß zur Wand</a>` : ''}${pq==='w' || !isP ? `<a class="btn sm" href="https://www.google.com/maps/search/parking/@${nav.join(',')},15z" target="_blank" rel="noopener noreferrer">Parkplätze suchen</a>` : ''}${ccHtml(p,nm)}</div>${pq ? `<div class="hint">${pq==='w' ? 'Der Führer nennt keinen Parkplatz. Ziel ist die Stelle, an der der Fußweg laut Karte die Straße erreicht.' : 'Der Führer nennt keinen Parkplatz. Dieser liegt laut Karte am nächsten am Fußweg.'} Bitte vor Ort prüfen.</div>` : ''}`;
   el.innerHTML = '<div class="hint">Berechne Sonne …</div>' + links(); const wire = () => ccWire(el, p, nm, () => { const q = el.querySelector('.row'); el.querySelector('.ccf')?.remove(); q.outerHTML = links(); wire(); }); wire();
   let t = terr.get(tkey(p)); if(!t) try { t = await terrainAt(p); terr.set(tkey(p),t); dbPut('kv','terr',[...terr].slice(-3000)).catch(()=>{}); } catch(e){ el.innerHTML = '<div class="hint">Für die Sonnenberechnung wird einmal Internet gebraucht.</div>' + links(); wire(); return; }
   const draw = () => { const w = sunWin(p,t,wall,sunD,tz), pc = m => ((Math.min(1320,Math.max(300,m))-300)/10.2).toFixed(1), today = sunD===isoToday(), now = (Date.now()-dayStart(sunD,tz))/6e4, dt = new Date(sunD+'T12:00:00').toLocaleDateString('de-DE',{day:'numeric',month:'long'});
@@ -557,7 +557,7 @@ function drawCrags(){
     c.on('click', e => pick(e.containerPoint)); cragLayer.addLayer(c); dots.push({p:k.p, L_}); });
   if(sel && sel.i!=null){ const k = sel.g.k[sel.i];
     if(k.pk){ L.polyline([k.pk,k.p], {color:'#1c1b19', weight:2, dashArray:'3 5', opacity:.7, interactive:false}).addTo(selLayer);
-      L.marker(k.pk, {icon:L.divIcon({className:'', html:'<div class="pmk">P</div>', iconSize:[22,22], iconAnchor:[11,11]}), interactive:false, keyboard:false}).addTo(selLayer); }
+      L.marker(k.pk, {icon:L.divIcon({className:'', html:`<div class="pmk${k.pq?' v':''}">P</div>`, iconSize:[22,22], iconAnchor:[11,11]}), interactive:false, keyboard:false}).addTo(selLayer); }
     L.circleMarker(k.p, {radius:15, color:'#1c1b19', weight:3, fill:false, interactive:false}).addTo(selLayer);
     L.circleMarker(k.p, {radius:8, color:'#fff', weight:2, fillColor:COL[sel.g.t], fillOpacity:1, interactive:false}).addTo(selLayer); }
   if(!RT || all) sunNote(pos.size);
@@ -680,7 +680,7 @@ function openGr(i, toggle){ const row = $('#crag'+i), k = cur.k[i]; if(!row || !
   const d = document.createElement('div'); d.className = 'sunb gbx'; d.id = 'gr_'+i; row.after(d); d.innerHTML = grBox(k, cur); }
 function openSun(i, toggle){ const row = $('#crag'+i); if(!row) return; const o = $('#sun_'+i);
   if(o){ if(toggle) o.remove(); return; }
-  const d = document.createElement('div'); d.className = 'sunb'; d.id = 'sun_'+i; ($('#gr_'+i) || row).after(d); sunBox(d, cur, cur.k[i].p, cur.k[i].a, cur.k[i].pk, cur.k[i].n, cur.k[i].q); }
+  const d = document.createElement('div'); d.className = 'sunb'; d.id = 'sun_'+i; ($('#gr_'+i) || row).after(d); sunBox(d, cur, cur.k[i].p, cur.k[i].a, cur.k[i].pk, cur.k[i].n, cur.k[i].q, cur.k[i].pq); }
 $('#dClose').onclick = closeDetail;
 map.on('click', e => pick(e.containerPoint));
 $('#list').addEventListener('click', e => {
@@ -1025,6 +1025,7 @@ function legend(){
     r('<span class="me"><i></i></span>', 'Dein Standort') +
     r(`<span class="rm" style="border-color:${COL.S}">+12′</span>`, 'Treffer entlang der Route', 'Umweg in Minuten.') +
     r('<span class="pmk">P</span>', 'Parkplatz', 'Erscheint beim ausgewählten Klettergarten, wenn der Führer ihn nennt. Die Navigation führt dorthin.') +
+    r('<span class="pmk v">P</span>', 'Vermuteter Parkplatz', 'Nicht aus dem Führer, sondern aus der Karte abgeleitet. Kann danebenliegen.') +
     `<h4>Farben</h4><div class="lcol">${Object.entries(TYP).map(([k,v]) => `<span>${dot(k)}${v}</span>`).join('')}</div><p class="hint">Oben auf der Karte kannst du jede Farbe ein- und ausblenden.</p><h4>Im Klettergarten</h4>` +
     r(compass(['S','SW'],30), 'Ausrichtung der Wand', 'Hier Süd und Südwest. „Web“ dahinter: Angabe aus dem Internet statt aus dem Führer.') +
     r(compass(['S'],30,true), '≈ Geschätzte Ausrichtung', 'Nur die Hangrichtung, oft ungenau. Der Filter nutzt sie nicht.') +
