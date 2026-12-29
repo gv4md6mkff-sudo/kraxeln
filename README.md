@@ -25,7 +25,7 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 
 ## Benutzung
 
-**Google Drive (Standard):** Tippe auf das Ordner-Symbol und trage unter „1 · Google Drive“ den Link zu deinem Topos-Ordner ein, einen pro Zeile. Dazu kommt ein API-Schlüssel, bei privaten Ordnern stattdessen die Anmeldung mit Google. Tippe dann auf „Speichern & einlesen“. Beim Öffnen lädt die App nur die Seiten, die du ansiehst. „Offline speichern“ lädt das ganze Topo aufs Gerät. Liegt die `topos-index.json` im Drive-Ordner, lädt die App sie automatisch.
+**Google Drive (Standard):** Tippe auf das Ordner-Symbol und trage unter „1 · Google Drive“ den Link zu deinem Topos-Ordner ein, einen pro Zeile. Dazu kommt ein API-Schlüssel, bei privaten Ordnern stattdessen die Anmeldung mit Google. Tippe dann auf „Speichern & einlesen“. Beim Öffnen lädt die App nur die Seiten, die du ansiehst. „Offline speichern“ lädt das ganze Topo aufs Gerät. Liegt die `topos-index.json` im Drive-Ordner, prüft die App bei jedem Öffnen, ob es dort eine neuere gibt, und übernimmt sie von selbst. Eine ältere ersetzt nie eine neuere. Den Stand siehst du oben unter „Meine Topos“, dort kannst du auch von Hand aktualisieren.
 
 
 **Am PC (Chrome oder Edge):** Tippe auf das Ordner-Symbol, dann auf „Ordner wählen“ und wähle deinen Topos-Ordner aus. Die App öffnet jeweils nur das Topo, das du ansiehst. Ist in iCloud für Windows „Speicher optimieren“ an, lädt iCloud nur diese eine Datei. Mit „Offline speichern“ legst du eine Kopie auf dem Gerät ab.
@@ -90,7 +90,7 @@ API-Schlüssel und Client-ID sind keine Passwörter. Sie funktionieren nur von d
 2. In der App auf das Ordner-Symbol tippen, dann „Neue Topos aufnehmen“ → „Nach neuen Topos suchen“.
 3. Beim neuen PDF auf „Aufnehmen“ tippen. Die App liest es auf deinem Gerät aus: Koordinaten (Text, Links, QR-Codes), Kapitel und Routengrade. Das dauert je nach Führer Sekunden bis einige Minuten. Bei Drive wird das PDF dafür einmal geladen.
 4. Name, Art, Land und Lage prüfen, dann „Aufnehmen“.
-5. „Führerliste speichern“ und die neue `topos-index.json` in denselben Drive-Ordner legen. Danach zeigen alle Geräte den Führer, sobald du dort „Speichern & einlesen“ tippst. Liegt die Datei mehrfach im Ordner, nimmt die App die neueste.
+5. „Führerliste speichern“ und die neue `topos-index.json` in denselben Drive-Ordner legen. Danach übernehmen alle Geräte sie beim nächsten Öffnen der App. Liegt die Datei mehrfach im Ordner, zählt die zuletzt hochgeladene. Ein Zusatz im Namen wie `topos-index 2.json` stört nicht.
 
 Ist das PDF nur eine andere Fassung eines vorhandenen Führers (z. B. komprimiert), wähle oben im Formular diesen Führer aus. Reine Scans ohne Text kommen als ein Punkt auf die Karte.
 
