@@ -13,7 +13,7 @@ const LAND = {DE:'Deutschland',LU:'Luxemburg',CH:'Schweiz',AT:'Österreich',ALP:
   ES:'Spanien',PT:'Portugal',GR:'Griechenland',HR:'Kroatien',ME:'Montenegro',SI:'Slowenien',RO:'Rumänien',TR:'Türkei',TN:'Tunesien',
   MA:'Marokko',IN:'Indien',CN:'China',LA:'Laos',TH:'Thailand',NZ:'Neuseeland',US:'USA',GB:'Großbritannien',CZ:'Tschechien',NO:'Norwegen',SE:'Schweden'};
 const SRC = {pdf:'Ort aus dem PDF bestätigt', titel:'Ort aus Titel/Gebiet abgeleitet', unsicher:'Ort grob geschätzt – bitte prüfen'};
-const INDEX_NAME = 'topos-index.json';
+const INDEX_NAME = 'topos-index.json', APP = 15;   // APP = Nummer in sw.js, steht in „Meine Topos“
 
 const $ = s => document.querySelector(s);
 const norm = s => String(s ?? '').normalize('NFC').trim().toLowerCase();
@@ -56,20 +56,27 @@ const fkey = f => norm(f.path || f.name);
 
 const DIR = ['N','NE','E','SE','S','SW','W','NW'], DE = {N:'N',NE:'NO',E:'O',SE:'SO',S:'S',SW:'SW',W:'W',NW:'NW'};
 const asp = a => (Array.isArray(a) ? a : String(a||'').split(/[\s,;/]+/)).filter(x => DIR.includes(x));
-function setIndex(json){
-  const l0 = Array.isArray(json) ? json : (json && json.guides); if(Array.isArray(l0)){ RAW = json; json = mergeAdds(json); }
-  const list = Array.isArray(json) ? json : (json && json.guides);
-  if(!Array.isArray(list)) throw new Error('Das ist keine gültige topos-index.json');
-  DATA = list.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
+/* Liest die Liste, ohne etwas zu ersetzen: Ist die Datei beschädigt, bleibt die bisherige stehen. */
+function guidesOf(json){
+  if(!Array.isArray(json) && !Array.isArray(json && json.guides)) throw new Error('Das ist keine gültige topos-index.json');
+  return mergeAdds(json).guides.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
     src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
     f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||'', alt:(Array.isArray(f.alt)?f.alt:[]).map(String)})),
     k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), aw:!!k.aw, gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null, pq:k.pk&&(k.pq==='v'||k.pq==='w')?k.pq:'', z:zPar(k.z), zq:k.zq||''})),
     gs:g.gs||'F', gq:g.gq||'', gr:parseGr(g.gr,g.gs), cc:g.cc&&ccPath('condicaster.wtf/'+g.cc)||'', a:asp(g.a), aq:g.aq||'', sun:g.sun||'', pk:Array.isArray(g.pk)?g.pk:null,
     s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0, a:asp(x.a), gr:parseGr(x.gr,g.gs), gm:x.gm||0}))
   })).filter(g => g.p.length || g.k.length);
+}
+function setIndex(json){
+  const list = guidesOf(json); RAW = json; DATA = list;
   ALLFILES = new Map(); BYNAME = new Map();
   DATA.forEach(g => g.f.forEach(f => { ALLFILES.set(fkey(f), {g,f}); [f.name,...f.alt].forEach(x => { const n=norm(x); BYNAME.set(n, [...(BYNAME.get(n)||[]), f]); }); }));
 }
+/* Stand der Liste: "2026-12-29", neuere Listen mit Uhrzeit. Als Text vergleichbar. */
+const idxDate = j => String(j && !Array.isArray(j) && j.generated || '');
+const idxDe = s => { const t = /T/.test(s), d = new Date(t ? s : s+'T12:00:00'); return !s || isNaN(d) ? '' : d.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'}) + (t ? ', '+d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}) : ''); };
+/* Handy und PC hängen beim Laden gern eine Nummer an („topos-index 2.json“). Solche Dateien zählen auch, die neueste gilt. */
+const isIdx = n => /topos-index[^/\\]*\.json$/i.test(String(n));
 function matchFile(name, size){
   const c = BYNAME.get(norm(base(name))) || [];
   return c.length===1 ? c[0] : (c.find(f=>f.size && f.size===size) || null);
@@ -85,9 +92,11 @@ async function connectDir(h){
   updDirStat(); render(false);
 }
 async function loadIndexFromDir(){
-  try { const fh = await dir.getFileHandle(INDEX_NAME); const json = JSON.parse(await (await fh.getFile()).text());
+  try { let f = null; for await (const [n,h] of dir.entries()) if(h.kind==='file' && isIdx(n)){ const x = await h.getFile(); if(!f || x.lastModified > f.lastModified) f = x; }
+    if(!f){ toast(`Keine ${INDEX_NAME} im Ordner gefunden`); return false; }
+    const json = JSON.parse(await f.text()); if(DATA.length && idxDate(json) < idxDate(RAW)) return false;   // gespeicherte Liste ist neuer, z. B. aus Google Drive
     setIndex(json); await dbPut('kv','index',json); return true; }
-  catch(e){ if(e.name==='NotFoundError') toast(`Keine ${INDEX_NAME} im Ordner gefunden`); else toast('Index konnte nicht gelesen werden'); return false; }
+  catch(e){ toast('Index konnte nicht gelesen werden'); return false; }
 }
 let nameMap = null; // Dateiname -> Pfad, nur bei Bedarf aufgebaut (liest nur Namen, lädt keine Dateien)
 async function walk(h, prefix, out, depth){
@@ -118,7 +127,7 @@ function updDirStat(){
   else bn.hidden = true;
 }
 $('#banner').addEventListener('click', async e => { if(e.target.id==='bnOpen') openPanel(); if(e.target.id==='bnRe') reGrant();
-  if(e.target.id==='bnGd'){ try { await gdSignIn(); toast('Mit Google angemeldet'); updDirStat(); render(false); } catch(err){ toast(err.message); } } });
+  if(e.target.id==='bnGd'){ try { await gdSignIn(); toast('Mit Google angemeldet'); updDirStat(); render(false); gdChk = 0; gdAuto(); } catch(err){ toast(err.message); } } });
 async function reGrant(){ if(!dir) return; try { dirOk = (await dir.requestPermission({mode:'read'}))==='granted'; } catch(e){ dirOk=false; }
   if(dirOk){ nameMap=null; await loadIndexFromDir(); } updDirStat(); render(false); }
 $('#btnDir').onclick = async () => { try { const h = await window.showDirectoryPicker({id:'topos', mode:'read'}); nameMap=null; await connectDir(h); toast('Ordner verbunden'); }
@@ -129,7 +138,7 @@ $('#btnDirRe').onclick = reGrant;
  * Ordner-Links, API-Schlüssel und Client-ID stehen NICHT im Code. Du trägst sie in der App ein,
  * sie bleiben nur auf diesem Gerät (localStorage). Abrufe gehen direkt vom Browser zu Google. */
 let GD = Object.assign({links:'', key:'', client:''}, LS.get('gd', {}));
-let gdToken = null, gdTokenExp = 0, gdMap = new Map(), gdIndexId = null, gdIndexT = '';
+let gdToken = null, gdTokenExp = 0, gdMap = new Map();
 const GAPI = 'https://www.googleapis.com/drive/v3/', FOLDER = 'application/vnd.google-apps.folder';
 const folderId = s => { const t = String(s).trim(); const m = t.match(/folders\/([\w-]{10,})/) || t.match(/[?&]id=([\w-]{10,})/) || t.match(/^([\w-]{20,})$/); return m ? m[1] : null; };
 const gdTokenOk = () => !!gdToken && Date.now() < gdTokenExp;
@@ -142,30 +151,83 @@ async function gdFetch(path, params, extra){
   if(!r.ok && r.status!==206) throw new Error('Google Drive meldet Fehler ' + r.status);
   return r;
 }
-async function gdList(id, prefix, out, depth){
+const gdIds = () => GD.links.split(/\s+/).map(folderId).filter(Boolean);
+async function gdLs(id, fn){   // alle Einträge eines Ordners
   let pageToken = '';
   do {
     const j = await (await gdFetch('files', {q:`'${id}' in parents and trashed=false`, pageSize:'1000', includeItemsFromAllDrives:'true',
-      fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails)', ...(pageToken ? {pageToken} : {})})).json();
-    for(const f of j.files || []){
-      const sc = f.shortcutDetails, mt = sc ? sc.targetMimeType : f.mimeType, fid = sc ? sc.targetId : f.id;
-      if(mt===FOLDER){ if(depth < 6) await gdList(fid, prefix + f.name + '/', out, depth+1); }
-      else if(f.name===INDEX_NAME){ if(!gdIndexId || (f.modifiedTime||'') > gdIndexT){ gdIndexId = fid; gdIndexT = f.modifiedTime||''; } }   // liegt die Liste mehrfach im Ordner, zählt die neueste
-      else if(/\.pdf$/i.test(f.name) || mt==='application/pdf'){ const n = norm(f.name); out.set(n, [...(out.get(n)||[]), {id:fid, size:+f.size||0, path:prefix+f.name}]); }
-    }
+      fields:'nextPageToken,files(id,name,mimeType,size,modifiedTime,createdTime,shortcutDetails)', ...(pageToken ? {pageToken} : {})})).json();
+    for(const f of j.files || []) await fn(f, f.shortcutDetails);
     pageToken = j.nextPageToken || '';
   } while(pageToken);
 }
-async function gdScan(){
-  const ids = GD.links.split(/\s+/).map(folderId).filter(Boolean);
-  if(!ids.length) throw new Error('Bitte mindestens einen Ordner-Link eintragen.');
-  if(!gdAuthOk()) throw new Error('Bitte einen API-Schlüssel eintragen oder mit Google anmelden.');
-  const out = new Map(); gdIndexId = null; gdIndexT = '';
-  for(const id of ids) await gdList(id, '', out, 0);
-  gdMap = out; await dbPut('kv', 'gdList', {files:[...out], idx:gdIndexId}).catch(()=>{});
-  if(gdIndexId){ try { const json = await (await gdFetch('files/'+gdIndexId, {alt:'media'})).json(); setIndex(json); await dbPut('kv','index',json); } catch(e){} }
-  return out;
+const gdIdxOf = (f, sc) => ({id:sc ? sc.targetId : f.id, name:f.name, size:+f.size||0, t:[f.modifiedTime||'', f.createdTime||''].sort()[1]});
+async function gdList(id, prefix, out, depth, idx){
+  await gdLs(id, async (f, sc) => { const mt = sc ? sc.targetMimeType : f.mimeType, fid = sc ? sc.targetId : f.id;
+    if(mt===FOLDER){ if(depth < 6) await gdList(fid, prefix + f.name + '/', out, depth+1, idx); }
+    else if(isIdx(f.name)) idx.push(gdIdxOf(f, sc));
+    else if(/\.pdf$/i.test(f.name) || mt==='application/pdf'){ const n = norm(f.name); out.set(n, [...(out.get(n)||[]), {id:fid, size:+f.size||0, path:prefix+f.name}]); } });
 }
+async function gdFiles(){   // alle PDFs in den verknüpften Ordnern; gibt die gefundenen Führerlisten zurück
+  const out = new Map(), idx = []; for(const id of gdIds()) await gdList(id, '', out, 0, idx);
+  gdMap = out; await dbPut('kv', 'gdList', {files:[...out]}).catch(()=>{}); return idx;
+}
+/* ---------- Führerliste aus Drive ----------
+ * Beim Öffnen und beim Zurückkehren in die App: eine kleine Anfrage je verknüpftem Ordner, ob dort eine andere Liste liegt als zuletzt übernommen.
+ * Nur dann wird sie geladen. Eine ältere ersetzt nie eine neuere, eine beschädigte oder leere nie eine gute. */
+let GI = {sig:'', id:'', old:'', at:0, res:'', err:''}, gdWork = 0, gdChk = 0, idxTm = 0;   // sig = zuletzt gelesene Datei, res = Ergebnis der letzten Prüfung
+const gdSig = x => [x.id, x.t, x.size].join('|');
+const idxNewest = L_ => [...L_].sort((a,b) => a.t<b.t ? 1 : a.t>b.t ? -1 : 0)[0] || null;
+const netErr = e => e instanceof TypeError ? 'Keine Verbindung zu Google Drive.' : e.message;
+const idxBusy = () => ['viewer','detail','addp','dlg'].some(i => $('#'+i).classList.contains('open')) || !!T || !!RT || rtBusy;
+function idxUse(json, say){   // nichts unter den Fingern austauschen: warten, bis Gebiet, Topo, Route und Rundgang zu sind
+  clearTimeout(idxTm); if(idxBusy()){ idxTm = setTimeout(idxUse, 1000, json, say); return; }
+  setIndex(json); idxShow(); if(say) toast(`${say} (${idxDe(idxDate(json)) || 'ohne Datum'})`);
+}
+function idxShow(){ if(!$('#fpanel').hidden && fMode!=='rt') drawPanel(); updDirStat(); render(false); updIdxStat(); if($('#panel').classList.contains('open')) updNew(); }
+const idxFree = () => { closeDetail(); if(RT) rtClear(); };   // vor einer Aktualisierung, die du selbst antippst
+async function gdIdxLoad(x, say){
+  let json; try { json = JSON.parse(await (await gdFetch('files/'+x.id, {alt:'media'})).text()); } catch(e){ throw e instanceof SyntaxError ? new Error(`Die ${x.name} in Google Drive ist unvollständig.`) : e; }
+  let n; try { n = guidesOf(json).length; } catch(e){ throw new Error(`Die ${x.name} in Google Drive ist beschädigt.`); } if(!n) throw new Error(`Die ${x.name} in Google Drive ist leer.`);
+  const old = idxDate(json) < idxDate(RAW), same = !old && JSON.stringify(json)===JSON.stringify(RAW);
+  GI.sig = gdSig(x); GI.id = x.id; GI.old = old ? idxDate(json) : ''; await dbPut('kv','gdIdx',{sig:GI.sig, id:GI.id, old:GI.old}).catch(()=>{});
+  if(old || same) return old ? 'alt' : 'gleich';
+  await dbPut('kv','index',json).catch(()=>{}); idxUse(json, say); return 'neu';
+}
+async function gdIdxTry(x, say){ let r = 'fehlt', err = '';
+  if(x) try { r = await gdIdxLoad(x, say); } catch(e){ r = 'fehler'; err = netErr(e); }
+  Object.assign(GI, {at:Date.now(), res:r, err}); updIdxStat(); return r; }
+async function gdAuto(){
+  if(!gdIds().length || !gdAuthOk() || gdWork || navigator.onLine===false || Date.now()-gdChk < 60000) return;
+  gdChk = Date.now(); gdWork++;
+  try { const L_ = []; for(const id of gdIds()) await gdLs(id, (f,sc) => { if(isIdx(f.name)) L_.push(gdIdxOf(f,sc)); });
+    if(GI.id && !L_.some(x => x.id===GI.id)) try { const f = await (await gdFetch('files/'+GI.id, {fields:'id,name,size,modifiedTime,createdTime,trashed'})).json(); if(!f.trashed) L_.push(gdIdxOf(f)); } catch(e){}   // liegt in einem Unterordner
+    const x = idxNewest(L_);
+    if(x && gdSig(x)===GI.sig) Object.assign(GI, {at:Date.now(), res:GI.old ? 'alt' : 'gleich', err:''});
+    else if(await gdIdxTry(x, 'Neue Führerliste geladen')==='neu'){ const n = gdMap.size; await gdFiles(); if(!n) renderList(); }   // zur neuen Liste gehören oft neue PDFs
+  } catch(e){ Object.assign(GI, {at:Date.now(), res:'fehler', err:netErr(e)}); if(e instanceof TypeError) gdChk = 0; }
+  finally { gdWork--; updIdxStat(); }
+}
+async function gdScan(){
+  if(!gdIds().length) throw new Error('Bitte mindestens einen Ordner-Link eintragen.');
+  if(!gdAuthOk()) throw new Error('Bitte einen API-Schlüssel eintragen oder mit Google anmelden.');
+  gdWork++; try { idxFree(); await gdIdxTry(idxNewest(await gdFiles())); } finally { gdWork--; }
+  return gdMap;
+}
+const idxSay = () => ({neu:`Führerliste vom ${idxDe(idxDate(RAW)) || '?'} geladen`, gleich:`Führerliste ist aktuell${idxDate(RAW) ? ` (${idxDe(idxDate(RAW))})` : ''}`,
+  alt:`In Google Drive liegt nur eine ältere Liste${GI.old ? ` (${idxDe(GI.old)})` : ''}, deine bleibt`, fehlt:`Keine ${INDEX_NAME} in Google Drive gefunden`, fehler:GI.err}[GI.res] || '');
+function updIdxStat(){ const e = $('#idxStat'), N = n => n.toLocaleString('de-DE'), K = DATA.flatMap(g => g.k), z = K.filter(k => k.z).length, d = idxDe(idxDate(RAW));
+  const at = GI.at ? ` Geprüft um ${new Date(GI.at).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})} Uhr.` : '';
+  e.innerHTML = (DATA.length ? `<b>Führerliste${d ? ' vom '+esc(d) : ''}</b><br>${N(DATA.length)} Führer, ${N(K.length)} Klettergärten, ${z ? `${N(z)} mit Zustiegszeit` : '<b>keine Zustiegszeiten</b>'}.` : '<b>Noch keine Führerliste geladen.</b>') +
+    `<br><span class="hint">${!gdIds().length || !gdAuthOk() ? 'Sobald Google Drive verbunden ist, holt die App neue Listen beim Öffnen selbst.' :
+      GI.res==='fehler' ? `Prüfung nicht möglich: ${esc(GI.err)}` : GI.res==='alt' || GI.res==='fehlt' ? esc(idxSay())+'.' : 'Neue Listen holt die App beim Öffnen selbst aus Google Drive.'+at} App-Version ${APP}.</span>`; }
+async function idxRefresh(b){
+  if(!gdIds().length || !gdAuthOk()){ openPanel(); toast('Verbinde zuerst Google Drive oder nutze „Index laden“'); return; }
+  const t = b.textContent; b.disabled = true; b.textContent = 'Lade aus Google Drive …';
+  try { await gdScan(); toast(idxSay()); } catch(e){ toast(netErr(e)); }
+  b.disabled = false; b.textContent = t; idxShow();
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-idxup]'); if(b) idxRefresh(b); if(e.target.closest('[data-f0]')){ tourClear(); LS.set('types',[...typeOn]); } });
 function gdEntry(f){ const c = [f.name,...f.alt].flatMap(x => gdMap.get(norm(x)) || []); return c.find(e => f.size && e.size===f.size) || c[0] || null; }
 const gdCan = f => gdAuthOk() && !!gdEntry(f);
 function loadGis(){ if(!GD.client || window.google?.accounts?.oauth2 || document.getElementById('gis')) return;
@@ -187,12 +249,12 @@ function updGdStat(){
 $('#gdSave').onclick = async () => {
   GD = {links:$('#gdLinks').value.trim(), key:$('#gdKey').value.trim(), client:$('#gdClient').value.trim()}; LS.set('gd', GD); loadGis();
   $('#gdStat').textContent = 'Lese Google Drive ein …';
-  try { const m = await gdScan(); let n = 0; m.forEach(v => n += v.length); toast(`${n} PDFs in Google Drive gefunden`); }
-  catch(e){ toast(e.message); }
-  updGdStat(); updDirStat(); updNew(); render(false);
+  try { const m = await gdScan(); let n = 0; m.forEach(v => n += v.length); toast(`${n} PDFs gefunden. ${idxSay()}`); }
+  catch(e){ toast(netErr(e)); }
+  updGdStat(); updDirStat(); updNew(); render(false); updIdxStat();
 };
 $('#gdSignIn').onclick = async () => { GD.client = $('#gdClient').value.trim(); LS.set('gd', GD);
-  try { await gdSignIn(); toast('Mit Google angemeldet'); if(GD.links) { await gdScan(); render(false); } } catch(e){ toast(e.message); } updGdStat(); };
+  try { await gdSignIn(); toast('Mit Google angemeldet'); if(GD.links) { await gdScan(); render(false); } } catch(e){ toast(e.message); } updGdStat(); updIdxStat(); };
 
 /* ---------- Quellen: offline → Google Drive → lokaler Ordner ---------- */
 function blobSource(b){ return {size:b.size, async init(){ this.head = new Uint8Array(await b.slice(0, Math.min(b.size, 262144)).arrayBuffer()); },
@@ -370,13 +432,24 @@ function drawGrade(){
     <div class="fr gr3"><label>von<select id="gLo">${opt(grLo)}</select></label><label>bis<select id="gHi">${opt(grHi)}</select></label>
     <label>mindestens<select id="gMin">${[1,3,5,10,20,40].map(n => `<option ${n===(grMin||1)?'selected':''}>${n}</option>`).join('')}</select></label></div>
     <div class="hint" id="fNote" role="status"></div>`; grNote(); }
+/* zählt jeden Klettergarten einmal, auch wenn ihn mehrere Führer beschreiben */
+function kSum(ok, val){ const m = new Map(); DATA.forEach(g => { if(typeOn.has(g.t)) g.k.forEach(k => { if(ok(k)){ const q = kKey(g,k)+norm(k.n); m.set(q, Math.max(m.get(q)||0, val ? val(k) : 1)); } }); }); return m; }
+/* Filter ohne Daten: dann liegt es an der Liste, nicht an den Gebieten */
+function idxMiss(){ const any = f => DATA.some(g => f(g) || g.k.some(f) || g.s.some(f));
+  return zMax && !any(o => o.z) ? 'Zustiegszeiten' : dirOn.size && !any(o => (o.a||[]).length) ? 'Ausrichtungen' : grMin && !any(o => (o.gr||[]).length) ? 'Schwierigkeitsgrade' : ''; }
+const idxLack = w => `Deine Führerliste${idxDate(RAW) ? ' vom '+idxDe(idxDate(RAW)) : ''} enthält noch keine ${w}.`;
+const fNames = () => [$('#q').value.trim() && `„${$('#q').value.trim()}“`, grMin && `Grad ${grRange()}`, zMax && `Zustieg bis ${zMin(zMax)}`, dirOn.size && `Ausrichtung ${aTxt(DIR.filter(d => dirOn.has(d)))}`,
+  typeOn.size < Object.keys(TYP).length && [...typeOn].map(t => TYP[t]).join(' + '), onlyFav && 'Favoriten', onlyLocal && 'nur offline'].filter(Boolean);
+function noHits(){ const w = idxMiss(), f = fNames();
+  return w ? `<div class="empty"><b>${esc(idxLack(w))}</b><p>Der Filter kann deshalb nichts finden.</p><button class="btn pri" data-idxup>Liste aktualisieren</button></div>`
+    : `<div class="empty"><b>Keine Treffer.</b>${f.length ? `<p>Aktiv: ${esc(f.join(', '))}</p><button class="btn" data-f0>Alle Filter aus</button>` : ''}</div>`; }
 function drawZ(){
-  let n = 0, a = 0; DATA.forEach(g => { if(typeOn.has(g.t) && !g.ueb) g.k.forEach(k => { if(k.z) a++; if(zMax && kOk(k)) n++; }); });
+  const N = n => n.toLocaleString('de-DE'), a = kSum(k => k.z).size, n = zMax ? kSum(kOk).size : 0;
   $('#fpanel').innerHTML = `<div class="fr"><b>Zustieg höchstens</b><button class="lnk" data-zm="0">Filter aus</button></div>
     <div class="fr"><span class="seg zs">${[5,10,15,20,30,45,60].map(m => `<button data-zm="${m}" class="${zMax===m?'on':''}" aria-pressed="${zMax===m}">${m}</button>`).join('')}</span><span class="hint">min</span></div>
-    <div class="hint" id="fNote" role="status">${zMax ? `${n} Klettergärten mit höchstens ${zMin(zMax)} Zustieg. Gebiete ohne Zeitangabe sind ausgeblendet.` : `${a} Klettergärten haben eine Zeitangabe. Bei Spannen wie 10–20 min zählt der größere Wert.`}</div>`; }
-function grNote(){ const e = $('#fNote'); if(!e) return; let n = 0, m = 0; if(grMin) DATA.forEach(g => { if(typeOn.has(g.t) && !g.ueb) g.k.forEach(k => { if(kOk(k)){ n++; m += grSum(k.gr,grLo,grHi); } }); });
-  e.textContent = grMin ? `${n} Klettergärten mit mindestens ${grMin}× ${grRange()}, zusammen ${m}` : 'Wähle Grade, z. B. von 7a bis 7a. Das „+“ zählt mit: 7a enthält 7a+. In Klammern der ungefähre UIAA-Grad.'; }
+    <div class="hint" id="fNote" role="status">${!a && DATA.length ? esc(idxLack('Zustiegszeiten')) : zMax ? `${N(n)} Klettergärten mit höchstens ${zMin(zMax)} Zustieg. Gebiete ohne Zeitangabe sind ausgeblendet.` : `${N(a)} Klettergärten haben eine Zeitangabe. Bei Spannen wie 10–20 min zählt der größere Wert.`}</div>`; }
+function grNote(){ const e = $('#fNote'); if(!e) return; const m = grMin ? [...kSum(kOk, k => grSum(k.gr,grLo,grHi)).values()] : [], N = n => n.toLocaleString('de-DE');
+  e.textContent = grMin ? `${N(m.length)} Klettergärten mit mindestens ${grMin}× ${grRange()}, zusammen ${N(m.reduce((a,b) => a+b, 0))}` : 'Wähle Grade, z. B. von 7a bis 7a. Das „+“ zählt mit: 7a enthält 7a+. In Klammern der ungefähre UIAA-Grad.'; }
 
 /* ---------- Entlang der Route ----------
  * Erst beim Tippen auf „Suchen“ gehen Start- und Zielkoordinate an OSRM (Fahrzeit). Orte kommen aus der eigenen Liste;
@@ -578,7 +651,7 @@ function renderList(){
   $('#cnt').textContent = DATA.length ? `${visible.length} von ${DATA.length} Führern` : 'Keine Führerliste';
   $('#cntLoc').textContent = (gdMap.size && gdAuthOk() ? 'Google Drive · ' : '') + (dirOk ? 'Ordner · ' : '') + (nOff ? `${nOff} offline` : 'nichts offline');
   if(!DATA.length){ $('#list').innerHTML = `<div class="empty">Tippe oben rechts auf das Ordner-Symbol und verbinde deinen Topos-Ordner oder lade die <code>${INDEX_NAME}</code>.</div>`; return; }
-  if(!visible.length){ $('#list').innerHTML = '<div class="empty">Keine Treffer.</div>'; return; }
+  if(!visible.length){ $('#list').innerHTML = noHits(); return; }
   const by = {}; visible.forEach(g => (by[g.c] = by[g.c] || []).push(g));
   const order = [...Object.keys(LAND).filter(k=>by[k]), ...Object.keys(by).filter(k=>!LAND[k])];
   $('#list').innerHTML = order.map(k => `<div class="grp">${esc(landName(k))} · ${by[k].length}</div>` +
@@ -829,7 +902,7 @@ document.addEventListener('keydown', e => { if(!$('#viewer').classList.contains(
 /* ---------- Import: Index, einzelne PDFs, ZIP (auch ZIP64) ---------- */
 function logBox(html){ $('#importLog').innerHTML = `<div class="stat">${html}</div>`; }
 $('#idxIn').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
-  try { const json = JSON.parse(await f.text()); setIndex(json); await dbPut('kv','index',json); updDirStat(); render(true); toast(`${DATA.length} Führer geladen`); }
+  try { const json = JSON.parse(await f.text()); guidesOf(json); clearTimeout(idxTm); idxFree(); setIndex(json); await dbPut('kv','index',json); idxShow(); render(true); toast(`${DATA.length} Führer geladen`); }
   catch(err){ toast(err.message || 'Index konnte nicht gelesen werden'); } });
 $('#fileIn').addEventListener('change', async e => {
   const fs = [...e.target.files]; e.target.value = ''; let ok = 0, skip = [], fail = [];
@@ -874,7 +947,7 @@ $('#zipIn').addEventListener('change', async e => {
   const zips = [...e.target.files]; e.target.value = ''; if(!zips.length) return; let ok=0, have=0, fail=[], other=0;
   for(const z of zips){
     let list; try { list = await zipEntries(z); } catch(err){ fail.push(z.name+': '+err.message); continue; }
-    const idx = list.find(x => base(x.name)===INDEX_NAME);
+    const idx = list.find(x => isIdx(base(x.name)));
     if(idx){ try { const json = JSON.parse(await (await zipExtract(z,idx)).text()); setIndex(json); await dbPut('kv','index',json); render(false); } catch(err){} }
     const pdfs = list.filter(x => /\.pdf$/i.test(x.name)); other += list.length - pdfs.length;
     for(let i=0;i<pdfs.length;i++){ const en = pdfs[i], f = matchFile(en.name, en.size);
@@ -992,7 +1065,7 @@ $('#newBox').addEventListener('click', async e => { const a = e.target.closest('
   if(d && await ask(`„${ADD.guides[+d.dataset.nwdel].n}“ wieder von der Karte nehmen? Das PDF bleibt, wo es ist.`, ['Abbrechen','Entfernen'])===1){ ADD.guides.splice(+d.dataset.nwdel,1); await saveAdds(); } });
 $('#btnNew').onclick = async () => { $('#newList').innerHTML = '<div class="hint">Suche …</div>'; try { if(GD.links && gdAuthOk()) await gdScan(); await scanDirNew(); } catch(e){ toast(e.message); } render(false); updGdStat(); updNew(); };
 $('#newIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if(f) addOpen({name:f.name, path:f.name, size:f.size}, f); });
-$('#btnExp').onclick = async () => { const j = mergeAdds(RAW || {version:2, guides:[]}); j.generated = isoToday(); const f = new File([JSON.stringify(j)], INDEX_NAME, {type:'application/json'});
+$('#btnExp').onclick = async () => { const j = mergeAdds(RAW || {version:2, guides:[]}); j.generated = new Date().toISOString().slice(0,16)+'Z'; const f = new File([JSON.stringify(j)], INDEX_NAME, {type:'application/json'});
   if(/iPhone|iPad|Android/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({files:[f]})){ try { await navigator.share({files:[f]}); } catch(e){} return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = INDEX_NAME; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
 
@@ -1007,7 +1080,7 @@ async function updStat(){
   $('#stat').innerHTML = s;
   $('#offList').innerHTML = [...offline].map(k => { const x = ALLFILES.get(k); return `<li>${esc(x ? x.g.n+': '+x.f.name : k)}</li>`; }).join('') || '<li>Noch keine.</li>';
 }
-function openPanel(){ $('#panel').classList.add('open'); updNew(); updGdStat(); updDirStat(); updStat(); }
+function openPanel(){ $('#panel').classList.add('open'); updIdxStat(); updNew(); updGdStat(); updDirStat(); updStat(); }
 /* ---------- Legende und Rundgang (beides startet nur auf Tippen) ---------- */
 function legend(){
   const pt = st => `<span class="ld" style="${st}"></span>`, r = (sym, t, d) => `<div class="lr"><span class="ls">${sym}</span><span><b>${t}</b>${d?`<small>${d}</small>`:''}</span></div>`;
@@ -1127,10 +1200,12 @@ $('#btnLoc').onclick = () => {
   const ad = await dbGet('kv','adds'); if(ad && ad.guides) ADD = ad;
   const saved = await dbGet('kv','index'); if(saved){ try { setIndex(saved); } catch(e){} }
   const te = await dbGet('kv','terr'); if(Array.isArray(te)) te.forEach(([k,v]) => terr.set(k,v)); terrSaved = terr.size;
-  const gl = await dbGet('kv','gdList'); if(gl && gl.files){ gdMap = new Map(gl.files); gdIndexId = gl.idx || null; }
+  const gl = await dbGet('kv','gdList'); if(gl && gl.files) gdMap = new Map(gl.files);
+  const gi = await dbGet('kv','gdIdx'); if(gi && gi.sig) Object.assign(GI, gi);
   loadGis();
   const h = await dbGet('kv','dir'); if(h && h.queryPermission){ dir = h; try { dirOk = (await h.queryPermission({mode:'read'}))==='granted'; } catch(e){} if(dirOk) await loadIndexFromDir(); }
   await refreshOffline(); updDirStat(); render(false);
+  gdAuto(); document.addEventListener('visibilitychange', () => { if(!document.hidden) gdAuto(); }); window.addEventListener('online', () => gdAuto());
   if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
 }
