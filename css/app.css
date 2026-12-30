@@ -239,3 +239,4 @@ button.gb{cursor:pointer;text-decoration:underline;text-decoration-color:#c9c2b3
 .pp.v{background:#fff!important;color:#1d5fbf!important;box-shadow:inset 0 0 0 1.5px #1d5fbf}
 .pp{display:inline-block;width:17px;height:17px;border-radius:4px;background:#1d5fbf;color:#fff;font:700 12px/17px system-ui,sans-serif;text-align:center;margin-right:6px}
 .sunb .row a.nav{font-weight:600}
+.here{border-top:1px solid #f0ebe0;margin-top:12px;padding-top:2px}.here .btn[disabled]{opacity:.45;cursor:default}

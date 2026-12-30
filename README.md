@@ -34,6 +34,10 @@ Ein Tipp auf ein Gebiet öffnet das passende Topo-PDF direkt auf der richtigen S
 
 **Ohne Netz:** Die App selbst, die Offline-Topos und die Kartenausschnitte, die du schon angesehen hast, funktionieren weiter. Darunter liegt immer eine einfache Grundkarte mit Ländern und Grenzen.
 
+## Standort korrigieren
+
+Im geöffneten Klettergarten ganz unten: **Ich stehe hier**. Die App misst deinen Standort und zeigt Genauigkeit und Abstand zum bisherigen Punkt. Dann speicherst du ihn als Klettergarten oder als Parkplatz. Das geht auch ohne Netz. Die Korrektur bleibt auf dem Gerät und gilt auch über neuere Listen hinweg. Mit „Führerliste speichern“ unter „Meine Topos“ kommt sie in die `topos-index.json` und damit auf deine anderen Geräte.
+
 ## Hilfe in der App
 
 Hinter dem Ordner-Symbol oben rechts stehen „Legende“ und „Rundgang starten“. Der Rundgang startet nie von selbst. Er lässt dich die Funktionen an deiner eigenen Karte ausprobieren und stellt danach Filter und Kartenausschnitt wieder her.

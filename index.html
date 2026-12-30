@@ -45,6 +45,8 @@
 
   <div class="stat"><div id="idxStat"></div><button class="btn sm" data-idxup>Liste jetzt aktualisieren</button></div>
 
+  <div class="note" id="expBox" hidden><div id="expTxt"></div>Speichere die erweiterte <code>topos-index.json</code> und leg sie in deinen Topos-Ordner, dann haben sie alle deine Geräte.<div class="row" style="margin-top:8px"><button class="btn pri" id="btnExp">Führerliste speichern</button></div></div>
+
   <div class="hlp"><button class="btn" id="btnLeg">Legende</button><button class="btn" id="btnTour">Rundgang starten</button><span class="hint">Freiwillig: Im Rundgang probierst du die Funktionen an deiner Karte aus.</span></div>
 
   <h4>1 · Google Drive <span class="hint">(Standard)</span></h4>
@@ -80,8 +82,8 @@
   <div id="newBox"><h4>Neue Topos aufnehmen</h4>
   <p>Leg das PDF in deinen Drive-Ordner und tippe auf „Nach neuen Topos suchen“. Die App liest Koordinaten, Kapitel und Grade auf deinem Gerät aus.</p>
   <div class="row"><button class="btn pri" id="btnNew">Nach neuen Topos suchen</button><label class="btn" for="newIn">PDF vom Gerät …</label><input id="newIn" type="file" accept="application/pdf,.pdf" hidden></div>
-  <div id="newList"></div>
-  <div class="note" id="expBox" hidden><div id="expTxt"></div>Speichere die erweiterte <code>topos-index.json</code> und leg sie in deinen Topos-Ordner, dann haben sie alle deine Geräte.<div class="row" style="margin-top:8px"><button class="btn pri" id="btnExp">Führerliste speichern</button></div></div></div>
+  <div id="newList"></div></div>
+
 
   <h4>Offline auf diesem Gerät</h4>
   <div class="stat" id="stat">…</div>

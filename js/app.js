@@ -13,7 +13,7 @@ const LAND = {DE:'Deutschland',LU:'Luxemburg',CH:'Schweiz',AT:'Österreich',ALP:
   ES:'Spanien',PT:'Portugal',GR:'Griechenland',HR:'Kroatien',ME:'Montenegro',SI:'Slowenien',RO:'Rumänien',TR:'Türkei',TN:'Tunesien',
   MA:'Marokko',IN:'Indien',CN:'China',LA:'Laos',TH:'Thailand',NZ:'Neuseeland',US:'USA',GB:'Großbritannien',CZ:'Tschechien',NO:'Norwegen',SE:'Schweden'};
 const SRC = {pdf:'Ort aus dem PDF bestätigt', titel:'Ort aus Titel/Gebiet abgeleitet', unsicher:'Ort grob geschätzt – bitte prüfen'};
-const INDEX_NAME = 'topos-index.json', APP = 17;   // APP = Nummer in sw.js, steht in „Meine Topos“
+const INDEX_NAME = 'topos-index.json', APP = 18;   // APP = Nummer in sw.js, steht in „Meine Topos“
 
 const $ = s => document.querySelector(s);
 const norm = s => String(s ?? '').normalize('NFC').trim().toLowerCase();
@@ -62,7 +62,7 @@ function guidesOf(json){
   return mergeAdds(json).guides.map((g,i) => ({id:g.id ?? i, n:String(g.n||'?'), c:g.c||'', r:g.r||'', t:TYP[g.t]?g.t:'S', y:g.y||null, ueb:!!g.ueb,
     src:g.src||'titel', note:g.note||'', p:(g.p||[]).filter(x=>Array.isArray(x)&&x.length===2&&isFinite(x[0])&&isFinite(x[1])),
     f:(g.f||[]).map(f=>({name:base(f.path||f.name), path:f.path||'', size:+f.size||0, mb:f.mb ?? Math.round((+f.size||0)/1e6), lbl:f.lbl||'', alt:(Array.isArray(f.alt)?f.alt:[]).map(String)})),
-    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), aw:!!k.aw, gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null, pq:k.pk&&(k.pq==='v'||k.pq==='w')?k.pq:'', z:zPar(k.z), zq:k.zq||''})),
+    k:(g.k||[]).filter(k=>Array.isArray(k.p)).map(k=>({n:String(k.n||''), p:k.p, pg:k.pg||null, fi:k.fi||0, sub:!!k.sub, a:asp(k.a), aw:!!k.aw, gr:parseGr(k.gr,g.gs), gm:k.gm||0, q:k.q||'', pk:Array.isArray(k.pk)?k.pk:null, pq:k.pk&&(k.pq==='v'||k.pq==='w')?k.pq:'', z:zPar(k.z), zq:k.zq||'', u:!!k.u, fx:k.fx||''})),
     gs:g.gs||'F', gq:g.gq||'', gr:parseGr(g.gr,g.gs), cc:g.cc&&ccPath('condicaster.wtf/'+g.cc)||'', a:asp(g.a), aq:g.aq||'', sun:g.sun||'', pk:Array.isArray(g.pk)?g.pk:null,
     s:(Array.isArray(g.s)?g.s:[]).filter(x=>x&&x.n&&+x.pg>0).map(x=>({n:String(x.n), pg:+x.pg, fi:x.fi||0, a:asp(x.a), gr:parseGr(x.gr,g.gs), gm:x.gm||0}))
   })).filter(g => g.p.length || g.k.length);
@@ -753,7 +753,7 @@ const cragRow = (g, k, i, hl, one) => `<div class="crag ${hl?'hl':''}" id="crag$
       <span class="cn">${one ? '' : `<button class="ck" data-crag="${i}">${k.sub?'↳ ':''}${esc(k.n)}${k.pg?` <small>· S. ${esc(k.pg)}</small>`:''}${qTxt(k)}</button>`}${k.a.length?aBadge(k.a,false,k.aw):`<span id="est${i}">${eBadge(k)}</span>`}${zBadge(k)}${grBadge(k,g,i)}</span>
       ${one ? '' : `<button class="btn sm" data-sun="${i}" aria-label="Sonne und Route für ${esc(k.n)}">☀</button><button class="btn sm" data-fly="${i}">Karte</button>
       ${k.pg ? `<button class="btn sm ${g.f[k.fi]&&canOpen(g.f[k.fi])?'ok':''}" data-view="${k.fi}" data-pg="${esc(k.pg)}">Topo</button>` : ''}`}</div>`;
-const qTxt = k => k.q==='ort'||k.q==='ref' ? ' <small>· ungefähre Lage</small>' : k.q==='park' ? ' <small>· Punkt ist der Parkplatz</small>' : '';
+const qTxt = k => k.u ? ' <small>· vor Ort bestätigt</small>' : k.q==='ort'||k.q==='ref' ? ' <small>· ungefähre Lage</small>' : k.q==='park' ? ' <small>· Punkt ist der Parkplatz</small>' : '';
 const fileHtml = (g, f, fi, pg) => { const off = isOffline(f), k = fkey(f);
     return `<div class="file">${f.lbl?`<div style="font-weight:600;font-size:14px;margin-bottom:2px">${esc(f.lbl)}</div>`:''}
       <div class="fn">${esc(f.path||f.name)}${f.mb?' · '+f.mb+' MB':''}${off?' · <b>offline gespeichert</b>':''}</div><div class="row">
@@ -762,8 +762,8 @@ const fileHtml = (g, f, fi, pg) => { const off = isOffline(f), k = fkey(f);
       ${!off ? `<label class="btn ${canOpen(f)?'':'pri'}">${canOpen(f)?'Datei wählen':'Vom Gerät holen'}<input type="file" accept="application/pdf,.pdf" hidden data-add="${esc(k)}"></label>` : ''}
       ${off && !pg ? `<button class="btn sm" data-del="${esc(k)}">Offline entfernen</button>` : ''}</div></div>`; };
 let redo = () => {}, picked = [];
-function showDetail(s, again){ sel = s; redo = again; $('#detail').classList.add('open'); $('#detail').scrollTop = 0; $('#dBody').scrollTop = 0; drawCrags(); }
-function closeDetail(){ const o = $('#detail').classList.contains('open'); $('#detail').classList.remove('open'); if(o || sel){ sel = null; drawCrags(); } }
+function showDetail(s, again){ hereStop(); sel = s; redo = again; $('#detail').classList.add('open'); $('#detail').scrollTop = 0; $('#dBody').scrollTop = 0; drawCrags(); }
+function closeDetail(){ hereStop(); const o = $('#detail').classList.contains('open'); $('#detail').classList.remove('open'); if(o || sel){ sel = null; drawCrags(); } }
 /* freie Kartenfläche über der Detailansicht */
 const sheetH = () => { const d = $('#detail'); return d.offsetWidth > innerWidth*.7 ? d.offsetHeight : 0; };
 function keepSeen(p){ const q = map.latLngToContainerPoint(p), top = 130, bot = innerHeight - sheetH() - 30; if(q.y<top || q.y>bot || q.x<20 || q.x>innerWidth-20) map.panBy([q.x-innerWidth/2, q.y-(top+Math.max(bot,top))/2]); }
@@ -775,9 +775,9 @@ function openCrag(g, i, fly){
   const k = g.k[i]; if(!k) return openDetail(g); cur = g; const f = g.f[k.fi];
   $('#dBody').innerHTML = `<h3>${esc(k.n)}</h3><div class="meta">Klettergarten${qTxt(k)} · ${esc([g.r, landName(g.c)].filter(Boolean).join(' · '))}</div>${(h => h ? `<div class="nd">${neDist(h)} ab ${RT.A.me ? 'deinem Standort' : esc(RT.A.n)}</div>` : '')(RT && RT.near && RT.hits.find(x => (x.m.g===g && x.m.i===i) || x.o.some(y => y.g===g && y.i===i)))}
     <button class="btn all" data-all><span class="sw" style="background:${COL[g.t]}"></span><span>${esc(g.n)}${g.k.length>1?`<small>Alle ${g.k.length} Klettergärten im Führer</small>`:'<small>Zum Führer</small>'}</span><b aria-hidden="true">›</b></button>
-    ${f ? fileHtml(g,f,k.fi,k.pg) : ''}${cragRow(g,k,i,false,true)}`;
+    ${f ? fileHtml(g,f,k.fi,k.pg) : ''}${cragRow(g,k,i,false,true)}<div class="here" id="here"></div>`;
   if(f && k.pg) lpWarm(f, k.pg);   // erste Seite schon holen, rund 100 kB
-  showDetail({g,i}, () => openCrag(g,i)); openSun(i); openGr(i); estOne(k,i);
+  showDetail({g,i}, () => openCrag(g,i)); openSun(i); openGr(i); estOne(k,i); hereDraw();
   if(fly) map.setView(k.p, Math.max(map.getZoom(),13), {animate:false}); keepSeen(k.p);
 }
 async function estOne(k, i){ if(!canEst(k) || terr.has(tkey(k.p))) return; try { terr.set(tkey(k.p), await terrainAt(k.p)); } catch(e){ return; } if(cur && cur.k[i]===k){ const el = $('#est'+i); if(el) el.innerHTML = eBadge(k); } }
@@ -822,6 +822,8 @@ $('#list').addEventListener('click', e => {
   const ri = e.target.closest('[data-ri]'); if(ri){ const m = RT.hits[+ri.dataset.ri].m; m.i==null ? openDetail(m.g, true) : openCrag(m.g, m.i, true); setSheet('min'); return; } if(e.target.closest('a')) return;
   const it = e.target.closest('.it'); if(it){ openDetail(byId(it.dataset.id), true); setSheet('min'); } });
 $('#dBody').addEventListener('click', async e => {
+  if(e.target.closest('[data-here]')){ hereStart(); return; } if(e.target.closest('[data-hx]')){ hereStop(); hereDraw(); return; } if(e.target.closest('[data-hundo]')){ await hereUndo(); return; }
+  const hs = e.target.closest('[data-hset]'); if(hs){ await hereSet(hs.dataset.hset); return; }
   if(e.target.id==='dStar'){ favs.has(cur.id)?favs.delete(cur.id):favs.add(cur.id); LS.set('favs',[...favs]); render(false); redo(); return; }
   if(e.target.closest('[data-all]')){ const g = cur; openDetail(g); showGuide(g); return; }
   const pk = e.target.closest('[data-pick]'); if(pk){ const x = picked[+pk.dataset.pick]; openCrag(x.g, x.i); return; }
@@ -1075,14 +1077,66 @@ async function scanDirNew(){ dirNew = []; if(!dir || !dirOk) return; const m = n
 function mergeAdds(json){   // lokale Ergänzungen an die geladene Liste hängen, solange sie dort noch fehlen
   const j = Array.isArray(json) ? {version:2, guides:json} : json, G = [...(j.guides||[])], names = new Set(G.flatMap(g => (g.f||[]).flatMap(f => [f.path||f.name, ...(f.alt||[])]).map(x => norm(base(x)))));
   ADD.alts.forEach(a => { const i = G.findIndex(g => String(g.id)===String(a.id)); if(i<0 || names.has(norm(a.name))) return; const g = G[i], f = g.f.map((x,q) => q===0 ? {...x, alt:[...(x.alt||[]), a.name]} : x); G[i] = {...g, f}; });
-  ADD.guides.forEach(g => { if(!names.has(norm(base(g.f[0].path)))) G.push(g); }); return {...j, guides:G}; }
+  ADD.guides.forEach(g => { if(!names.has(norm(base(g.f[0].path)))) G.push(g); }); FIX.forEach(f => fixPut(G, f)); return {...j, guides:G}; }
 const pendingAdds = () => { const G = (Array.isArray(RAW) ? RAW : RAW && RAW.guides) || [], names = new Set(G.flatMap(g => (g.f||[]).flatMap(f => [f.path||f.name, ...(f.alt||[])]).map(x => norm(base(x)))));
   return ADD.guides.filter(g => !names.has(norm(base(g.f[0].path)))).length + ADD.alts.filter(a => !names.has(norm(a.name))).length; };
+/* ---------- „Ich stehe hier“: Lage vor Ort korrigieren ----------
+ * Jede Korrektur liegt nur auf diesem Gerät (kv 'fix') und wird über jede geladene Liste gelegt, auch über neuere.
+ * f = {id, g:Führer, n, pg, fi, o:bisherige Lage, p:neue Lage, pk:neuer Parkplatz, acc, acck, t, tk} */
+let FIX = [];
+const near5 = (a,b) => !!a && !!b && kmD(a,b) < .005;
+function fixIdx(K, f){   // derselbe Klettergarten in dieser Liste; gleichnamige unterscheidet die Lage
+  const nm = K.map((k,i) => i).filter(i => String(K[i].n||'')===f.n && Array.isArray(K[i].p)), same = nm.filter(i => (K[i].pg||0)===f.pg && (K[i].fi||0)===f.fi);
+  const c = same.length ? same : nm.length===1 ? nm : [], d = i => Math.min(kmD(K[i].p, f.o), f.p ? kmD(K[i].p, f.p) : 1e9);
+  return c.length ? c.reduce((a,b) => d(b) < d(a) ? b : a) : -1; }
+function fixPut(G, f){ const x = G.findIndex(g => String(g.id)===f.g); if(x<0) return; const K = [...(G[x].k||[])], i = fixIdx(K, f); if(i<0) return; const k = {...K[i], fx:f.id};
+  if(f.p){ if(k.q==='park' && !k.pk && !near5(k.p, f.p)){ k.pk = k.p; k.pq = 'v'; } k.p = f.p; k.u = 1; delete k.q; }
+  if(f.pk){ k.pk = f.pk; delete k.pq; } K[i] = k; G[x] = {...G[x], k:K}; }
+/* Noch nicht in der geladenen Liste enthalten? */
+const fixOpen = f => { const g = ((Array.isArray(RAW) ? RAW : RAW && RAW.guides) || []).find(g => String(g.id)===f.g), i = g ? fixIdx(g.k||[], f) : -1; if(i<0) return false; const k = g.k[i]; return !!(f.p && !near5(k.p, f.p) || f.pk && !near5(k.pk, f.pk) || f.p && !k.u); };
+async function fixSave(){ if(!db) throw new Error('kein Speicher'); await dbPut('kv','fix',FIX); }
+/* Punkt an Ort und Stelle neu setzen, ohne Suche, Route oder Kartenausschnitt zu verlieren */
+function fixShow(g, i){ const n = guidesOf(RAW).find(x => String(x.id)===String(g.id)); if(n && n.k[i]) Object.assign(g.k[i], n.k[i]); render(false); updNew(); openCrag(g, i); }
+let HM = null;   // laufende Messung {id, r:[{p,acc}]}
+const hereLayer = L.layerGroup().addTo(map), mTxt = km => km < 1 ? Math.round(km*1000)+' m' : km.toFixed(km<10?1:0).replace('.',',')+' km';
+function hereStop(){ if(HM){ if(HM.id!=null) navigator.geolocation.clearWatch(HM.id); clearTimeout(HM.to); HM = null; } hereLayer.clearLayers(); }
+/* Mittel der guten Messungen, genaue zählen mehr */
+function herePos(){ const best = Math.min(...HM.r.map(x => x.acc)), R = HM.r.filter(x => x.acc <= best*1.5 + 1), w = R.map(x => 1/Math.max(x.acc,1)**2), W = w.reduce((a,b) => a+b, 0);
+  return {p:[0,1].map(j => +(R.reduce((a,x,q) => a + x.p[j]*w[q], 0)/W).toFixed(6)), acc:Math.round(best)}; }
+function hereDraw(){
+  const el = $('#here'); if(!el || !sel || sel.i==null) return; const k = sel.g.k[sel.i], f = FIX.find(x => x.id===k.fx); hereLayer.clearLayers();
+  if(!HM){ const day = t => new Date(t).toLocaleDateString('de-DE'), open = f && fixOpen(f);
+    el.innerHTML = `<h4>Lage korrigieren</h4><p class="hint">${k.q==='park' ? 'Der Punkt ist bisher nur der Parkplatz. ' : k.q ? 'Die Lage ist bisher nur ungefähr. ' : ''}Stehst du gerade am Fels oder am Parkplatz? Dann setze den Punkt genau hierhin.</p>` +
+      (f ? `<p class="hint">${[f.p && `Klettergarten von dir gesetzt am ${day(f.t)}, ±${f.acc} m`, f.pk && `Parkplatz von dir gesetzt am ${day(f.tk)}, ±${f.acck} m`].filter(Boolean).join('<br>')}</p>` : '') +
+      `<div class="row"><button class="btn" data-here>📍 Ich stehe hier</button>${open ? '<button class="btn" data-hundo>Zurücksetzen</button>' : ''}</div>`; return; }
+  if(!HM.r.length){ el.innerHTML = '<h4>Lage korrigieren</h4><div class="stat">Bestimme Standort … Bleib kurz stehen.</div><div class="row"><button class="btn" data-hx>Abbrechen</button></div>'; return; }
+  const h = herePos(), d = kmD(h.p, k.p), bad = h.acc > 100;
+  L.polyline([k.p, h.p], {color:'#1c1b19', weight:2, dashArray:'3 5', opacity:.7, interactive:false}).addTo(hereLayer);
+  L.circle(h.p, {radius:h.acc, color:'#1c1b19', weight:1, fillOpacity:.08, interactive:false}).addTo(hereLayer); L.marker(h.p, {icon:meIcon, interactive:false, keyboard:false}).addTo(hereLayer);
+  const html = `<h4>Lage korrigieren</h4><div class="stat"><b>Genauigkeit ±${h.acc >= 1000 ? mTxt(h.acc/1000) : h.acc+' m'}</b><br>${mTxt(d)} vom bisherigen Punkt${k.pk ? `, ${mTxt(kmD(h.p, k.pk))} vom Parkplatz` : ''}${bad ? '<br>Das ist zu ungenau. Warte im Freien einen Moment. Am iPhone muss für den Browser „Genauer Standort“ eingeschaltet sein.' : h.acc > 25 ? '<br>Warte noch kurz, die Genauigkeit wird meist besser.' : ''}</div>
+    <div class="row"><button class="btn pri" data-hset="p" ${bad?'disabled':''}>Hier ist der Klettergarten</button><button class="btn" data-hset="pk" ${bad?'disabled':''}>Hier ist der Parkplatz</button><button class="btn" data-hx>Abbrechen</button></div>`;
+  if(HM.html !== html){ HM.html = html; el.innerHTML = html; } }
+function hereStart(){
+  if(!navigator.geolocation){ toast('Standort nicht verfügbar'); return; } hereStop(); const me_ = HM = {id:null, r:[], html:''}; hereDraw();
+  me_.id = navigator.geolocation.watchPosition(p => { if(HM!==me_) return; const c = p.coords, first = !me_.r.length; me_.r.push({p:[c.latitude,c.longitude], acc:c.accuracy || 9999, t:Date.now()});
+      me_.r = me_.r.filter(x => Date.now()-x.t < 30000); hereDraw(); if(first) $('#here').scrollIntoView({block:'nearest'}); },
+    e => { if(HM!==me_ || me_.r.length) return; hereStop(); hereDraw(); toast(e.code===1 ? 'Standort ist gesperrt. Erlaube ihn in den Einstellungen des Browsers.' : 'Standort nicht gefunden. Versuch es im Freien noch einmal.'); },
+    {enableHighAccuracy:true, timeout:30000, maximumAge:0});
+  me_.to = setTimeout(() => { if(HM===me_ && me_.id!=null){ navigator.geolocation.clearWatch(me_.id); me_.id = null; } }, 90000); }
+async function hereSet(w){
+  if(!HM || !HM.r.length || !sel || sel.i==null) return; const g = sel.g, i = sel.i, k = g.k[i], h = herePos(), d = kmD(h.p, w==='pk' && k.pk ? k.pk : k.p), what = w==='pk' ? 'Parkplatz' : 'Klettergarten'; if(h.acc > 100) return;
+  if(d > (k.q==='ort' || k.q==='ref' ? 5 : 2) && await ask(`Du bist ${mTxt(d)} vom bisherigen Punkt entfernt. „${k.n}“ wirklich hierher setzen?`, ['Abbrechen','Hierher setzen'])!==1) return;
+  const old = JSON.stringify(FIX); let f = FIX.find(x => x.id===k.fx); if(!f){ f = {id:Date.now().toString(36), g:String(g.id), n:k.n, pg:+k.pg||0, fi:k.fi||0, o:k.p}; FIX.push(f); }
+  if(w==='pk'){ f.pk = h.p; f.acck = h.acc; f.tk = Date.now(); } else { f.p = h.p; f.acc = h.acc; f.t = Date.now(); }
+  try { await fixSave(); } catch(e){ FIX = JSON.parse(old); toast('Speichern fehlgeschlagen – evtl. ist der Speicher voll'); return; }
+  hereStop(); fixShow(g, i); toast(`${what} gespeichert, ±${h.acc} m`); }
+async function hereUndo(){ const g = sel.g, i = sel.i, f = FIX.find(x => x.id===g.k[i].fx); if(!f || await ask(`Deine Korrektur für „${f.n}“ verwerfen?`, ['Abbrechen','Verwerfen'])!==1) return;
+  const old = FIX; FIX = FIX.filter(x => x!==f); try { await fixSave(); } catch(e){ FIX = old; toast('Speichern fehlgeschlagen'); return; } fixShow(g, i); toast('Zurückgesetzt'); }
 async function saveAdds(){ await dbPut('kv','adds',ADD); setIndex(RAW || {guides:[]}); updDirStat(); render(false); updNew(); }
-function updNew(){ const L_ = newPdfs(), n = pendingAdds();
+function updNew(){ const L_ = newPdfs(), a = pendingAdds(), c = FIX.filter(fixOpen).length, n = a + c;
   $('#newList').innerHTML = (L_.length ? L_.slice(0,60).map(x => `<div class="nw"><span>${esc(x.name)}<small>${esc(x.path.split('/').slice(0,-1).join(' / ')||'Hauptordner')}${x.size?' · '+Math.round(x.size/1e6)+' MB':''}</small></span><button class="btn sm pri" data-nw="${esc(x.path)}">Aufnehmen</button></div>`).join('') : `<div class="hint">${gdMap.size||dirNew.length ? 'Alle gefundenen PDFs sind schon eingetragen.' : 'Verbinde zuerst Google Drive oder deinen Ordner.'}</div>`)
     + ADD.guides.map((g,i) => `<div class="nw"><span>✓ ${esc(g.n)}<small>von dir aufgenommen</small></span><button class="btn sm" data-nwdel="${i}">Entfernen</button></div>`).join('');
-  $('#expBox').hidden = !n; $('#expTxt').textContent = `${n} ${n===1?'Ergänzung ist':'Ergänzungen sind'} bisher nur auf diesem Gerät.`; }
+  $('#expBox').hidden = !n; $('#expTxt').textContent = `${[a && `${a} ${a===1?'Ergänzung':'Ergänzungen'}`, c && `${c} ${c===1?'korrigierter Standort':'korrigierte Standorte'}`].filter(Boolean).join(' und ')} ${n===1?'ist':'sind'} bisher nur auf diesem Gerät.`; }
 /* PDF auslesen */
 const G_F = '[3-9][abc]\\+?', G_U = '(?:1[01]|[3-9])[+-]?', G_Y = '5\\.\\d{1,2}[abcd]?[+-]?';
 function countGrades(lines, sy){
@@ -1169,7 +1223,7 @@ $('#newBox').addEventListener('click', async e => { const a = e.target.closest('
   if(d && await ask(`„${ADD.guides[+d.dataset.nwdel].n}“ wieder von der Karte nehmen? Das PDF bleibt, wo es ist.`, ['Abbrechen','Entfernen'])===1){ ADD.guides.splice(+d.dataset.nwdel,1); await saveAdds(); } });
 $('#btnNew').onclick = async () => { $('#newList').innerHTML = '<div class="hint">Suche …</div>'; try { if(GD.links && gdAuthOk()) await gdScan(); await scanDirNew(); } catch(e){ toast(e.message); } render(false); updGdStat(); updNew(); };
 $('#newIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if(f) addOpen({name:f.name, path:f.name, size:f.size}, f); });
-$('#btnExp').onclick = async () => { const j = mergeAdds(RAW || {version:2, guides:[]}); j.generated = new Date().toISOString().slice(0,16)+'Z'; const f = new File([JSON.stringify(j)], INDEX_NAME, {type:'application/json'});
+$('#btnExp').onclick = async () => { const j = mergeAdds(RAW || {version:2, guides:[]}); j.generated = new Date().toISOString().slice(0,16)+'Z'; j.guides = j.guides.map(g => g.k && g.k.some(k => k.fx) ? {...g, k:g.k.map(({fx, ...k}) => k)} : g); const f = new File([JSON.stringify(j)], INDEX_NAME, {type:'application/json'});
   if(/iPhone|iPad|Android/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({files:[f]})){ try { await navigator.share({files:[f]}); } catch(e){} return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = INDEX_NAME; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
 
@@ -1209,7 +1263,8 @@ function legend(){
     r(`<span class="zb">${WALK}</span>`, 'Zustieg', 'Gehzeit laut Führer. „ca.“: aus dem Text oder einer Skizze gelesen. „ab Bus/Bahn“ oder „ab Hütte/Bergstation“: der Führer nennt nur diese Zeit. Zeiten ab Hütte zählen im Filter nicht.') +
     r(`<span class="lb">${bar(10)}${bar(20)}${bar(26,1)}${bar(14)}</span>`, 'Routen je Grad', '6b enthält auch 6b+. Pink: passt zu deinem Gradfilter. „ca.“: aus einem Scan gezählt.') +
     r('<span class="lsun"><i></i><u></u></span>', 'Sonne im Tagesverlauf', 'Gelb: Sonne. Grau: Schatten. Strich: jetzt.') +
-    r('<span class="btn sm">Topo</span>', 'Topo öffnen', 'Springt direkt auf die richtige Seite im PDF.');
+    r('<span class="btn sm">Topo</span>', 'Topo öffnen', 'Springt direkt auf die richtige Seite im PDF.') +
+    r('<span class="btn sm">📍</span>', 'Ich stehe hier', 'Ganz unten im geöffneten Klettergarten. Setzt ihn oder seinen Parkplatz auf deinen Standort.');
   $('#legp').classList.add('open'); $('#legp .box').scrollTop = 0;
 }
 let T = null;   // laufender Rundgang
@@ -1270,7 +1325,7 @@ $('#pClose').onclick = () => $('#panel').classList.remove('open');
 $('#panel').addEventListener('click', e => { if(e.target.id==='panel') $('#panel').classList.remove('open'); });
 $('#btnPersist').onclick = async () => { try { const p = await navigator.storage.persist(); toast(p ? 'Speicher ist jetzt dauerhaft' : 'Browser hat abgelehnt – erst zum Home-Bildschirm hinzufügen'); } catch(e){ toast('Nicht unterstützt'); } updStat(); };
 $('#btnWipe').onclick = async () => { if(await ask('Alle offline gespeicherten Topos auf diesem Gerät löschen? Dein Topos-Ordner bleibt unberührt.', ['Abbrechen','Löschen'])===1){ await dbClear('pdf'); await refreshOffline(); toast('Offline-Topos gelöscht'); } };
-$('#btnForget').onclick = async () => { if(await ask('Alles vergessen: Offline-Topos, Führerliste, Google-Drive-Links und -Schlüssel, Ordner-Freigabe und Favoriten auf diesem Gerät löschen?', ['Abbrechen','Alles löschen'])===1){
+$('#btnForget').onclick = async () => { if(await ask('Alles vergessen: Offline-Topos, Führerliste, Google-Drive-Links und -Schlüssel, Ordner-Freigabe, Favoriten und deine korrigierten Standorte auf diesem Gerät löschen?', ['Abbrechen','Alles löschen'])===1){
   await dbClear('pdf'); await dbClear('kv'); try{ localStorage.clear(); }catch(e){} location.reload(); } };
 
 /* ---------- Liste & Standort ---------- */
@@ -1302,7 +1357,7 @@ $('#btnLoc').onclick = () => {
 (async () => {
   renderChips();
   await openDb();
-  const ad = await dbGet('kv','adds'); if(ad && ad.guides) ADD = ad;
+  const ad = await dbGet('kv','adds'); if(ad && ad.guides) ADD = ad; const fx = await dbGet('kv','fix'); if(Array.isArray(fx)) FIX = fx;
   const saved = await dbGet('kv','index'); if(saved){ try { setIndex(saved); } catch(e){} }
   const te = await dbGet('kv','terr'); if(Array.isArray(te)) te.forEach(([k,v]) => terr.set(k,v)); terrSaved = terr.size;
   const gl = await dbGet('kv','gdList'); if(gl && gl.files){ gdMap = new Map(gl.files); tpMap = new Map(gl.tp || []); }
