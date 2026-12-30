@@ -13,7 +13,7 @@ const LAND = {DE:'Deutschland',LU:'Luxemburg',CH:'Schweiz',AT:'Österreich',ALP:
   ES:'Spanien',PT:'Portugal',GR:'Griechenland',HR:'Kroatien',ME:'Montenegro',SI:'Slowenien',RO:'Rumänien',TR:'Türkei',TN:'Tunesien',
   MA:'Marokko',IN:'Indien',CN:'China',LA:'Laos',TH:'Thailand',NZ:'Neuseeland',US:'USA',GB:'Großbritannien',CZ:'Tschechien',NO:'Norwegen',SE:'Schweden'};
 const SRC = {pdf:'Ort aus dem PDF bestätigt', titel:'Ort aus Titel/Gebiet abgeleitet', unsicher:'Ort grob geschätzt – bitte prüfen'};
-const INDEX_NAME = 'topos-index.json', APP = 16;   // APP = Nummer in sw.js, steht in „Meine Topos“
+const INDEX_NAME = 'topos-index.json', APP = 17;   // APP = Nummer in sw.js, steht in „Meine Topos“
 
 const $ = s => document.querySelector(s);
 const norm = s => String(s ?? '').normalize('NFC').trim().toLowerCase();
@@ -145,8 +145,9 @@ const gdTokenOk = () => !!gdToken && Date.now() < gdTokenExp;
 const gdAuthOk = () => !!GD.key || gdTokenOk();
 function gdUrl(path, params){ const q = new URLSearchParams({supportsAllDrives:'true', ...params}); if(!gdTokenOk() && GD.key) q.set('key', GD.key); return GAPI + path + '?' + q; }
 const gdHeaders = extra => Object.assign(gdTokenOk() ? {Authorization:'Bearer '+gdToken} : {}, extra || {});
-async function gdFetch(path, params, extra){
-  const r = await fetch(gdUrl(path, params), {headers:gdHeaders(extra)});
+const nap = ms => new Promise(r => setTimeout(r, ms));
+async function gdFetch(path, params, extra, tries = 3){   // reißt die Verbindung ab (z. B. direkt nach dem Öffnen der App), kurz warten und nochmal
+  let r; for(let i=1;;i++) try { r = await fetch(gdUrl(path, params), {headers:gdHeaders(extra)}); break; } catch(e){ if(i>=tries || navigator.onLine===false) throw e; await nap(i*700); }
   if(r.status===401 || r.status===403 || r.status===404) throw new Error('Kein Zugriff. Ist der Ordner für „Jeder mit dem Link“ freigegeben, oder bist du mit Google angemeldet?');
   if(!r.ok && r.status!==206) throw new Error('Google Drive meldet Fehler ' + r.status);
   return r;
@@ -204,7 +205,7 @@ async function gdIdxTry(x, say){ let r = 'fehlt', err = '';
   Object.assign(GI, {at:Date.now(), res:r, err}); updIdxStat(); return r; }
 async function gdAuto(){
   if(!gdIds().length || !gdAuthOk() || gdWork || navigator.onLine===false || Date.now()-gdChk < 60000) return;
-  gdChk = Date.now(); gdWork++;
+  gdChk = Date.now(); gdWork++; updIdxStat();
   try { const L_ = []; for(const id of gdIds()) await gdLs(id, (f,sc) => { if(isIdx(f.name)) L_.push(gdIdxOf(f,sc)); });
     if(GI.id && !L_.some(x => x.id===GI.id)) try { const f = await (await gdFetch('files/'+GI.id, {fields:'id,name,size,modifiedTime,createdTime,trashed'})).json(); if(!f.trashed) L_.push(gdIdxOf(f)); } catch(e){}   // liegt in einem Unterordner
     const x = idxNewest(L_);
@@ -216,7 +217,7 @@ async function gdAuto(){
 async function gdScan(){
   if(!gdIds().length) throw new Error('Bitte mindestens einen Ordner-Link eintragen.');
   if(!gdAuthOk()) throw new Error('Bitte einen API-Schlüssel eintragen oder mit Google anmelden.');
-  gdWork++; try { idxFree(); await gdIdxTry(idxNewest(await gdFiles())); } finally { gdWork--; }
+  gdWork++; updIdxStat(); try { idxFree(); await gdIdxTry(idxNewest(await gdFiles())); } catch(e){ Object.assign(GI, {at:Date.now(), res:'fehler', err:netErr(e)}); throw e; } finally { gdWork--; updIdxStat(); }
   return gdMap;
 }
 const idxSay = () => ({neu:`Führerliste vom ${idxDe(idxDate(RAW)) || '?'} geladen`, gleich:`Führerliste ist aktuell${idxDate(RAW) ? ` (${idxDe(idxDate(RAW))})` : ''}`,
@@ -225,7 +226,7 @@ function updIdxStat(){ const e = $('#idxStat'), N = n => n.toLocaleString('de-DE
   const at = GI.at ? ` Geprüft um ${new Date(GI.at).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})} Uhr.` : '';
   e.innerHTML = (DATA.length ? `<b>Führerliste${d ? ' vom '+esc(d) : ''}</b><br>${N(DATA.length)} Führer, ${N(K.length)} Klettergärten, ${z ? `${N(z)} mit Zustiegszeit` : '<b>keine Zustiegszeiten</b>'}.` : '<b>Noch keine Führerliste geladen.</b>') +
     `<br><span class="hint">${!gdIds().length || !gdAuthOk() ? 'Sobald Google Drive verbunden ist, holt die App neue Listen beim Öffnen selbst.' :
-      GI.res==='fehler' ? `Prüfung nicht möglich: ${esc(GI.err)}` : GI.res==='alt' || GI.res==='fehlt' ? esc(idxSay())+'.' : 'Neue Listen holt die App beim Öffnen selbst aus Google Drive.'+at} App-Version ${APP}.</span>`; }
+      gdWork ? 'Google Drive wird gerade geprüft …' : GI.res==='fehler' ? `Prüfung nicht möglich: ${esc(GI.err)}` : GI.res==='alt' || GI.res==='fehlt' ? esc(idxSay())+'.' : 'Neue Listen holt die App beim Öffnen selbst aus Google Drive.'+at} App-Version ${APP}.</span>`; }
 async function idxRefresh(b){
   if(!gdIds().length || !gdAuthOk()){ openPanel(); toast('Verbinde zuerst Google Drive oder nutze „Index laden“'); return; }
   const t = b.textContent; b.disabled = true; b.textContent = 'Lade aus Google Drive …';
@@ -865,11 +866,18 @@ const LP_MAX = 600, lpJobs = new Map(); let vL = null;
 const tpParts = f => { for(const n of [f.name, ...f.alt]){ const p = tpMap.get(slug(n)); if(p) return p; } return null; };
 const tpFor = (f, pg) => (tpParts(f) || []).find(x => pg>=x.a && pg<=x.b) || null;
 const lightCan = (f, pg) => gdAuthOk() && !isOffline(f) && !!tpFor(f, pg||1);
-const tpRead = async (id, a, b) => { const r = await gdFetch('files/'+id, {alt:'media'}, {Range:`bytes=${a}-${b-1}`}), u = new Uint8Array(await r.arrayBuffer()); return r.status===206 ? u : u.slice(a, b); };
+/* Google stuft manche Pakete als Text ein und schickt Ausschnitte davon dann so, dass sie nicht lesbar sind.
+ * Dann wird das ganze Paket geholt; die letzten zwei bleiben im Speicher. sig = womit der Ausschnitt anfangen muss. */
+const tpAll = new Map(), tpSig = (u, sig) => u.length>=4 && String.fromCharCode(...u.slice(0,4))===sig;
+function tpWhole(id){ let j = tpAll.get(id); if(!j){ j = gdFetch('files/'+id, {alt:'media'}, null, 1).then(async r => new Uint8Array(await r.arrayBuffer())); tpAll.set(id, j); j.catch(() => tpAll.delete(id)); while(tpAll.size > 2) tpAll.delete(tpAll.keys().next().value); } return j; }
+async function tpRead(id, a, b, sig){
+  if(!tpAll.has(id)) try { const r = await gdFetch('files/'+id, {alt:'media'}, {Range:`bytes=${a}-${b-1}`}, 2), v = new Uint8Array(await r.arrayBuffer()), u = r.status===206 ? v : v.slice(a, b);
+    if(tpSig(u, sig) && u.length<=b-a) return u; } catch(e){ if(!(e instanceof TypeError) || navigator.onLine===false) throw e; }
+  const u = (await tpWhole(id)).slice(a, b); if(!tpSig(u, sig)) throw new Error('Paket nicht lesbar'); return u; }
 const tpHeads = new Map();
 function tpHead(x){   // Seitenverzeichnis eines Pakets: {n: Seiten im ganzen Führer, at: Seite -> [Anfang, Ende]}
   if(!tpHeads.has(x.id)) tpHeads.set(x.id, (async () => { const c = await dbGet('kv','lh:'+x.id); let j = c;
-    if(!j){ let u = await tpRead(x.id, 0, Math.min(x.size||8192, 8192)); if(String.fromCharCode(...u.slice(0,4))!=='TPK1') throw new Error('Paket nicht lesbar'); const l = new DataView(u.buffer, u.byteOffset).getUint32(4, true); if(u.length < 8+l) u = await tpRead(x.id, 0, 8+l);
+    if(!j){ let u = await tpRead(x.id, 0, Math.min(x.size||8192, 8192), 'TPK1'); const l = new DataView(u.buffer, u.byteOffset).getUint32(4, true); if(u.length < 8+l) u = await tpRead(x.id, 0, 8+l, 'TPK1');
       j = JSON.parse(new TextDecoder().decode(u.slice(8, 8+l))); j.o = 8+l; dbPut('kv','lh:'+x.id, j).catch(()=>{}); }
     const at = new Map(); let o = j.o; j.p.forEach((n,i) => { at.set(n, [o, o+j.l[i]]); o += j.l[i]; }); return {n:j.n, s:j.s, at}; })().catch(e => { tpHeads.delete(x.id); throw e; }));
   return tpHeads.get(x.id); }
@@ -877,13 +885,13 @@ async function lpKeep(k, blob){ try { await dbPut('kv', k, blob); const L_ = LS.
 /* Eine Seite als Bild. null = Seite ist in keinem Paket. */
 function lpGet(f, n){ const x = tpFor(f, n); if(!x) return Promise.resolve(null); const k = 'lp:'+x.id+':'+n; if(lpJobs.has(k)) return lpJobs.get(k);
   const job = (async () => { const c = await dbGet('kv', k); if(c) return c; const h = await tpHead(x), r = h.at.get(n); if(!r || (h.s && f.size && h.s!==f.size)) return null;
-    const b = new Blob([await tpRead(x.id, r[0], r[1])], {type:'image/webp'}); lpKeep(k, b); return b; })().finally(() => lpJobs.delete(k));
+    const b = new Blob([await tpRead(x.id, r[0], r[1], 'RIFF')], {type:'image/webp'}); lpKeep(k, b); return b; })().finally(() => lpJobs.delete(k));
   lpJobs.set(k, job); return job; }
 const lpWarm = (f, n) => { if(f && lightCan(f, n)) lpGet(f, n).catch(()=>{}); };
 async function showLight(n, back){
   const v = vL, run = ++v.run; $('#vmsg').textContent = ''; if(vPage!==n || !v.img) $('#vcan').style.opacity = '.35';
   let b, im; try { b = await lpGet(v.f, n); if(b){ if(vL!==v || run!==v.run) return; im = await createImageBitmap(b); } } catch(e){ if(vL!==v || run!==v.run) return; $('#vcan').style.opacity = '1';
-    if(back){ $('#vpg').value = vPage; toast(netErr(e)); return; } $('#vmsg').textContent = netErr(e); return; }
+    if(back){ $('#vpg').value = vPage; toast(netErr(e)); return; } if(navigator.onLine===false){ $('#vmsg').textContent = netErr(e); return; } toast('Schnellansicht nicht erreichbar, öffne den ganzen Führer'); return openViewer(v.g, v.fi, n, true); }
   if(vL!==v || run!==v.run){ if(im) im.close(); return; }
   if(!b) return openViewer(v.g, v.fi, n, true);   // nicht im Paket: ganzer Führer an derselben Stelle
   vPage = n; $('#vpg').value = n; v.img = true; const h = await tpHead(tpFor(v.f, n)).catch(() => null); if(h) v.n = h.n; $('#vtot').textContent = v.n ? '/ '+v.n : '';
@@ -899,7 +907,7 @@ async function openViewer(g, fi, pg, full){
   vRun++; vTxt = null; vKey = fkey(f)+'|'+f.size; vHits = []; vHi = -1; vMark = ''; vVp = null; $('#vhl').innerHTML = ''; $('#vq').value = ''; $('#vst').textContent = ''; $('#vres').innerHTML = ''; $('#vfind').hidden = true;
   $('#vtitle').textContent = g.n; $('#viewer').classList.add('open'); $('#vmsg').textContent = 'Topo wird geöffnet …'; $('#vcan').style.display = 'none';
   let src;
-  try { src = await getSource(f); } catch(err){ $('#vmsg').textContent = err.message; return; }
+  try { src = await getSource(f); } catch(err){ $('#vmsg').textContent = netErr(err); return; }
   if(!src){ $('#vmsg').textContent = dir && !dirOk ? 'Bitte zuerst den Topos-Ordner freigeben.' : 'Dieses Topo ist weder offline gespeichert noch in Google Drive oder im verbundenen Ordner zu finden.'; return; }
   try {
     if(vDoc){ vDoc.destroy(); vDoc = null; }
